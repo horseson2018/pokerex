@@ -139,6 +139,11 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
       screen.update(<Panes {...all} nav={nav} />);
     });
     expect(rows()).toEqual(['one', 'three', 'two']);
+    for (const paneRow of screen.root.findAllByType(Row)) {
+      expect(paneRow.props.preview).toBeUndefined();
+      expect(paneRow.props.time).toBeUndefined();
+      expect(paneRow.props.sub).toBeUndefined();
+    }
     await act(async () => {
       screen.update(<Sessions mac="mac" nav={nav} />);
     });

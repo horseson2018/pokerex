@@ -1168,7 +1168,6 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                       grouped
                       title={p.name}
                       icon={p.id === pane.id ? 'checkmark' : 'macwindow'}
-                      preview={p.preview}
                       unread={phone.unread(mac, session.id, p)}
                       action={() => {
                         haptic('selection');

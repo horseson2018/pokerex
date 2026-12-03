@@ -1208,7 +1208,6 @@ export function Panes({
   mac,
   session,
   windowID,
-  query = '',
   nav,
 }: {
   mac: string;
@@ -1228,7 +1227,6 @@ export function Panes({
   const tabs = panesByTab(blocks);
   const selected = filter === windowID || tabs.some(([id]) => id === filter) ? filter : undefined;
   const panes = selected === undefined ? blocks : blocks.filter((p) => p.window === selected);
-  const projects = [...new Set(panes.map((p) => p.project).filter(Boolean))];
   const online = !!phone.connections.get(mac)?.ready;
 
   async function createPane({label, command, direction}: PaneCreationFields) {
@@ -1325,24 +1323,8 @@ export function Panes({
                   badge={awaitingApproval(p) ? t('awaitingApproval') : undefined}
                   dot={online && !awaitingApproval(p) && isPaneRunning(p)}
                   unread={phone.unread(mac, session, p)}
-                  preview={p.preview}
-                  time={relativeTime(p.updatedAt)}
                   key={p.id}
                   title={p.name}
-                  sub={[
-                    projects.length > 1 ? p.project : '',
-                    p.mode === 'live' || p.ptyWritable
-                      ? t('interactiveSession')
-                      : p.mode === 'history'
-                      ? t('readOnlySession')
-                      : '',
-                    triageLabel(metadata(mac, session, p), paneActivity(p)),
-                    query && (p.name + ' ' + p.project).toLowerCase().includes(query)
-                      ? t('searchMatch')
-                      : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
                   action={() => openPane(nav, mac, session, p)}
                   long={() =>
                     w &&

@@ -244,6 +244,19 @@ function Root() {
       const base = replace ? current.slice(0, -1) : current;
       const parent = base.at(-1)?.route;
       if (
+        replace &&
+        parent &&
+        ((destination.page === 'list' &&
+          parent.page === 'list' &&
+          parent.mac === destination.mac) ||
+          (destination.page === 'panes' &&
+            parent.page === 'panes' &&
+            parent.mac === destination.mac &&
+            parent.session === destination.session))
+      ) {
+        return base;
+      }
+      if (
         destination.page === 'detail' &&
         !destination.loc.event &&
         !destination.loc.request &&

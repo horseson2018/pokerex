@@ -1,4 +1,5 @@
 import React from 'react';
+import {Alert} from 'react-native';
 import {act, create} from 'react-test-renderer';
 import {Sessions, Panes} from '../src/Pages';
 import {Row} from '../src/ui';
@@ -294,4 +295,75 @@ test.each([
       false,
     );
   });
+});
+
+test('sessions, tabs, and panes can be deleted with confirmation from edit mode', async () => {
+  const mac = 'deletion';
+  const catalogKey = key(mac, 'catalog');
+  await phone.set(catalogKey, {sessions, projects: []});
+  phone.connections.set(mac, {ready: true});
+  const operation = jest.spyOn(phone, 'operation').mockResolvedValue({ok: true});
+  const refresh = jest.spyOn(phone, 'refresh').mockResolvedValue();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _msg, buttons) => {
+    buttons?.find((b) => b.style === 'destructive')?.onPress?.();
+  });
+  const nav = jest.fn();
+  let screen;
+  const control = (testID) =>
+    screen.root
+      .findAllByProps({testID})
+      .filter((n) => typeof n.props.onPress === 'function')
+      .at(-1);
+  const press = (testID) => act(async () => control(testID).props.onPress());
+  try {
+    await act(async () => {
+      screen = create(<Sessions mac={mac} nav={nav} />);
+    });
+    expect(control('session.delete.a')).toBeUndefined();
+    await press('list.edit');
+    await press('session.tabs.a');
+    await press('session.tab.a.x');
+    await press('session.pane.delete.a.three');
+    await press('session.tab.delete.a.y');
+    await press('session.delete.b');
+    expect(operation).toHaveBeenNthCalledWith(1, mac, 'rexClosePane', {
+      session: 'a',
+      block: 'three',
+    });
+    expect(operation).toHaveBeenNthCalledWith(2, mac, 'rexCloseWindow', {
+      session: 'a',
+      window: 'y',
+    });
+    expect(operation).toHaveBeenNthCalledWith(3, mac, 'rexCloseSession', {
+      session: 'b',
+    });
+
+    await act(async () => {
+      screen.update(<Panes mac={mac} session="a" nav={nav} />);
+    });
+    await press('panes.edit');
+    await press('panes.deletePane.two');
+    await press('panes.deleteTab.x');
+    await press('panes.deleteSession');
+    expect(operation).toHaveBeenNthCalledWith(4, mac, 'rexClosePane', {
+      session: 'a',
+      block: 'two',
+    });
+    expect(operation).toHaveBeenNthCalledWith(5, mac, 'rexCloseWindow', {
+      session: 'a',
+      window: 'x',
+    });
+    expect(operation).toHaveBeenNthCalledWith(6, mac, 'rexCloseSession', {
+      session: 'a',
+    });
+    expect(nav).toHaveBeenLastCalledWith({page: 'list', mac}, true);
+    expect(alert).toHaveBeenCalledTimes(6);
+    expect(refresh).toHaveBeenCalledTimes(6);
+  } finally {
+    await act(async () => screen?.unmount());
+    phone.connections.delete(mac);
+    operation.mockRestore();
+    refresh.mockRestore();
+    alert.mockRestore();
+  }
 });

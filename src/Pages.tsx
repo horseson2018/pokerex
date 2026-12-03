@@ -151,6 +151,94 @@ function triageActions(mac: string, w: Session, p?: Pane) {
 const activity = (w: Session) =>
   Math.max(0, ...w.blocks.map((p) => Math.max(paneActivity(p), p.updatedAt ?? 0)));
 
+function confirmDeleteSession(mac: string, session: Session, onDone?: () => void) {
+  Alert.alert(t('deleteSession'), t('deleteSessionConfirm', {name: session.name}), [
+    {text: t('cancel'), style: 'cancel'},
+    {
+      text: t('delete'),
+      style: 'destructive',
+      onPress: () => {
+        void (async () => {
+          try {
+            await phone.operation(mac, 'rexCloseSession', {session: session.id});
+            const pins = phone.get<string[]>(key(mac, 'pins'), []);
+            if (pins.includes(session.id))
+              await phone.set(
+                key(mac, 'pins'),
+                pins.filter((x) => x !== session.id),
+              );
+            await phone.refresh(mac);
+            onDone?.();
+          } catch (e) {
+            phone.report(e);
+          }
+        })();
+      },
+    },
+  ]);
+}
+
+function confirmDeleteTab(
+  mac: string,
+  sessionId: string,
+  windowId: string,
+  tabName: string,
+  paneCount: number,
+  onDone?: () => void,
+) {
+  Alert.alert(
+    t('deleteTab'),
+    t(paneCount === 1 ? 'deleteTabConfirmOne' : 'deleteTabConfirm', {
+      name: tabName,
+      count: paneCount,
+    }),
+    [
+      {text: t('cancel'), style: 'cancel'},
+      {
+        text: t('delete'),
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            try {
+              await phone.operation(mac, 'rexCloseWindow', {session: sessionId, window: windowId});
+              await phone.refresh(mac);
+              onDone?.();
+            } catch (e) {
+              phone.report(e);
+            }
+          })();
+        },
+      },
+    ],
+  );
+}
+
+export function confirmDeletePane(
+  mac: string,
+  sessionId: string,
+  pane: Pick<Pane, 'id' | 'name'>,
+  onDone?: () => void,
+) {
+  Alert.alert(t('deletePane'), t('deletePaneConfirm', {name: pane.name}), [
+    {text: t('cancel'), style: 'cancel'},
+    {
+      text: t('delete'),
+      style: 'destructive',
+      onPress: () => {
+        void (async () => {
+          try {
+            await phone.operation(mac, 'rexClosePane', {session: sessionId, block: pane.id});
+            await phone.refresh(mac);
+            onDone?.();
+          } catch (e) {
+            phone.report(e);
+          }
+        })();
+      },
+    },
+  ]);
+}
+
 const styles = StyleSheet.create({
   group: {gap: 6},
   sessionHeader: {flexDirection: 'row'},
@@ -583,27 +671,47 @@ function SessionTab({
   session,
   panes,
   selectPane,
+  editing,
+  online,
 }: {
   mac: string;
   session: string;
   panes: Pane[];
   selectPane: (pane: Pane) => void;
+  editing?: boolean;
+  online?: boolean;
 }) {
   useI18n();
   const [first] = panes;
+  const tabName = first.tab || t('tab');
   const multiple = panes.length > 1;
   const expandedKey = key(mac, 'tabPanesExpanded', session, first.window);
   const expanded = multiple && phone.get(expandedKey, false);
+  const deleteTab = () => confirmDeleteTab(mac, session, first.window, tabName, panes.length);
   return (
     <>
       <Row
         grouped
         id={'session.tab.' + session + '.' + first.window}
         icon="macwindow"
-        title={first.tab || t('tab')}
+        title={tabName}
         tag={t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length})}
         expanded={multiple ? expanded : undefined}
         action={() => (multiple ? toggleDisclosure(expandedKey) : selectPane(first))}
+        long={deleteTab}
+        trailing={
+          editing ? (
+            <IconButton
+              size={30}
+              danger
+              id={'session.tab.delete.' + session + '.' + first.window}
+              icon="trash"
+              label={t('deleteTab')}
+              disabled={!online}
+              onPress={deleteTab}
+            />
+          ) : undefined
+        }
       />
       {expanded && (
         <View style={styles.tabPanes}>
@@ -616,6 +724,20 @@ function SessionTab({
               title={p.name}
               tag={p.agent}
               action={() => selectPane(p)}
+              long={() => confirmDeletePane(mac, session, p)}
+              trailing={
+                editing ? (
+                  <IconButton
+                    size={30}
+                    danger
+                    id={'session.pane.delete.' + session + '.' + p.id}
+                    icon="trash"
+                    label={t('deletePane')}
+                    disabled={!online}
+                    onPress={() => confirmDeletePane(mac, session, p)}
+                  />
+                ) : undefined
+              }
             />
           ))}
         </View>
@@ -628,11 +750,15 @@ function SessionTabs({
   mac,
   session,
   selectPane,
+  editing,
+  online,
   children,
 }: {
   mac: string;
   session: Session;
   selectPane: (pane: Pane) => void;
+  editing?: boolean;
+  online?: boolean;
   children: React.ReactNode;
 }) {
   useI18n();
@@ -754,6 +880,8 @@ function SessionTabs({
                 session={session.id}
                 panes={panes}
                 selectPane={selectPane}
+                editing={editing}
+                online={online}
               />
             ))}
           </View>
@@ -775,6 +903,7 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
     [filter, setFilter] = useState<SessionFilter>('全部'),
     [filterOpen, setFilterOpen] = useState(false),
     [diagnostics, setDiagnostics] = useState(false),
+    [editingList, setEditingList] = useState(false),
     [editing, setEditing] = useState<Session>();
   const cat = phone.catalog(mac),
     d = phone.device(mac),
@@ -820,6 +949,11 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
         onPress: () => watch(w).catch((e) => phone.report(e)),
       },
       ...triageActions(mac, w),
+      {
+        text: t('deleteSession'),
+        style: 'destructive',
+        onPress: () => confirmDeleteSession(mac, w),
+      },
       {text: t('cancel'), style: 'cancel'},
     ]);
   }
@@ -833,6 +967,8 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
           mac={mac}
           session={w}
           selectPane={(p) => openPane(nav, mac, w.id, p)}
+          editing={editingList}
+          online={online}
         >
           <Row
             grouped
@@ -853,6 +989,19 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
             dot={!pending && online && w.blocks.some(isPaneRunning)}
             action={() => openSession(nav, mac, w, q)}
             long={() => menu(w)}
+            trailing={
+              editingList ? (
+                <IconButton
+                  size={30}
+                  danger
+                  id={'session.delete.' + w.id}
+                  icon="trash"
+                  label={t('deleteSession')}
+                  disabled={!online}
+                  onPress={() => confirmDeleteSession(mac, w)}
+                />
+              ) : undefined
+            }
           />
         </SessionTabs>
       );
@@ -893,6 +1042,13 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
                 {d?.name || 'Mac'} · {phone.statusText(mac) || t('cachedOffline')}
               </Text>
             </View>
+            <Button
+              compact
+              primary={editingList}
+              id="list.edit"
+              label={t(editingList ? 'done' : 'edit')}
+              onPress={() => setEditingList((v) => !v)}
+            />
             <IconButton
               size={34}
               icon="arrow.clockwise"
@@ -1223,6 +1379,7 @@ export function Panes({
   const blocks = w?.blocks ?? [];
   const [filter, setFilter] = useState(windowID);
   const [creation, setCreation] = useState<PaneCreation>();
+  const [editingList, setEditingList] = useState(false);
   useEffect(() => setFilter(windowID), [windowID, session, mac]);
   const tabs = panesByTab(blocks);
   const selected = filter === windowID || tabs.some(([id]) => id === filter) ? filter : undefined;
@@ -1275,7 +1432,18 @@ export function Panes({
     <>
       <ScrollView keyboardDismissMode="interactive" contentContainerStyle={s.body}>
         <View style={styles.group}>
-          <Title>{w?.name || t('paneClosed')}</Title>
+          <View style={s.between}>
+            <Title>{w?.name || t('paneClosed')}</Title>
+            {w && (
+              <Button
+                compact
+                primary={editingList}
+                id="panes.edit"
+                label={t(editingList ? 'done' : 'edit')}
+                onPress={() => setEditingList((v) => !v)}
+              />
+            )}
+          </View>
           {w && (
             <Text style={[s.muted, {color: palette.secondary}]}>
               {selected !== undefined && !panes.length
@@ -1291,12 +1459,29 @@ export function Panes({
             </Text>
           )}
         </View>
+        {w && editingList && (
+          <Button
+            danger
+            icon="trash"
+            id="panes.deleteSession"
+            label={t('deleteSession')}
+            disabled={!online}
+            onPress={() => confirmDeleteSession(mac, w, () => nav({page: 'list', mac}, true))}
+          />
+        )}
         {w && (
           <PaneChips
             mac={mac}
             session={session}
             selected={selected ?? (tabs.length === 1 ? tabs[0][0] : '')}
             select={(id) => setFilter(id || undefined)}
+            onLongPress={(id) => {
+              const group = tabs.find(([wid]) => wid === id)?.[1];
+              if (group)
+                confirmDeleteTab(mac, session, id, group[0].tab || t('tab'), group.length, () => {
+                  if (filter === id) setFilter(undefined);
+                });
+            }}
             onAdd={() => setCreation({kind: 'window'})}
             addLabel={t('newWindow')}
             addDisabled={!online}
@@ -1309,11 +1494,30 @@ export function Panes({
         {w && !blocks.length && <View style={s.row}>{addPanel(selected ?? 'empty')}</View>}
         {panesByTab(panes).map(([id, tabPanes]) => {
           const anchor = tabPanes.find((p) => p.local !== false)?.id;
+          const tabName = tabPanes[0].tab || t('tab');
           return (
             <GroupedSection
               key={id}
-              title={tabPanes[0].tab || t('tab')}
-              action={addPanel(id, anchor, !online || !anchor)}
+              title={tabName}
+              action={
+                editingList ? (
+                  <Button
+                    compact
+                    danger
+                    icon="trash"
+                    id={'panes.deleteTab.' + id}
+                    label={t('deleteTab')}
+                    disabled={!online}
+                    onPress={() =>
+                      confirmDeleteTab(mac, session, id, tabName, tabPanes.length, () => {
+                        if (filter === id) setFilter(undefined);
+                      })
+                    }
+                  />
+                ) : (
+                  addPanel(id, anchor, !online || !anchor)
+                )
+              }
             >
               {tabPanes.map((p) => (
                 <Row
@@ -1330,8 +1534,26 @@ export function Panes({
                     w &&
                     Alert.alert(p.name, undefined, [
                       ...triageActions(mac, w, p),
+                      {
+                        text: t('deletePane'),
+                        style: 'destructive',
+                        onPress: () => confirmDeletePane(mac, session, p),
+                      },
                       {text: t('cancel'), style: 'cancel'},
                     ])
+                  }
+                  trailing={
+                    editingList ? (
+                      <IconButton
+                        size={30}
+                        danger
+                        id={'panes.deletePane.' + p.id}
+                        icon="trash"
+                        label={t('deletePane')}
+                        disabled={!online}
+                        onPress={() => confirmDeletePane(mac, session, p)}
+                      />
+                    ) : undefined
                   }
                 />
               ))}

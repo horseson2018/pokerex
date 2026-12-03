@@ -338,6 +338,7 @@ export function Row({
   badge,
   dot,
   expanded,
+  trailing,
 }: {
   title: string;
   sub?: string;
@@ -354,6 +355,7 @@ export function Row({
   badge?: string;
   dot?: boolean;
   expanded?: boolean;
+  trailing?: React.ReactNode;
 }) {
   useI18n();
   const {palette} = useTheme();
@@ -434,11 +436,13 @@ export function Row({
         </Text>
       )}
       {dot && <View style={[styles.dot, {backgroundColor: palette.live}]} />}
-      <SymbolIcon
-        name={expanded ? 'chevron.down' : 'chevron.right'}
-        size={13}
-        color={palette.muted}
-      />
+      {trailing ?? (
+        <SymbolIcon
+          name={expanded ? 'chevron.down' : 'chevron.right'}
+          size={13}
+          color={palette.muted}
+        />
+      )}
     </Pressable>
   );
 }

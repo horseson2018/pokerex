@@ -14,6 +14,7 @@ export function PaneChips({
   selected,
   darkSurface,
   select,
+  onLongPress,
   onAdd,
   addLabel,
   addDisabled = false,
@@ -24,6 +25,7 @@ export function PaneChips({
   selected: string;
   darkSurface?: boolean;
   select: (id: string) => void;
+  onLongPress?: (id: string) => void;
   onAdd?: () => void;
   addLabel?: string;
   addDisabled?: boolean;
@@ -87,6 +89,14 @@ export function PaneChips({
                 select(id);
               }
             }}
+            onLongPress={
+              onLongPress && id
+                ? () => {
+                    haptic('medium');
+                    onLongPress(id);
+                  }
+                : undefined
+            }
             style={({pressed}) => [styles.target, {opacity: pressed ? 0.7 : 1}]}
           >
             <View

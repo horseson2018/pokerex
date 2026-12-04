@@ -4,7 +4,8 @@ import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {phone} from './store';
 import {useTheme} from './theme';
-import type {DockDiff, DockFileEntry, DockStatus, PrStatus, Target} from './types';
+import type {DockDiff, DockFileEntry, DockStatus, MediaRef, PrStatus, Target} from './types';
+import {MediaThumb} from './ImageViewer';
 import {Button, err, Field, InsetGroup, Loading, Row, s, Section, Sheet, Tabs} from './ui';
 
 const tabs = ['改动', 'Git', '文件', 'PR'] as const;
@@ -22,7 +23,7 @@ const groups = [
 type Data = {
   diff?: DockDiff;
   files?: {entries: DockFileEntry[]};
-  file?: {content: string; binary: boolean; truncated: boolean};
+  file?: {content: string; binary: boolean; truncated: boolean; image?: MediaRef};
   pr?: PrStatus;
 };
 const styles = StyleSheet.create({
@@ -46,12 +47,14 @@ export function PaneDock({
   close,
   send,
   writable,
+  openImage,
 }: {
   mac: string;
   target: Target;
   close: () => void;
   send: (text: string) => Promise<boolean>;
   writable: boolean;
+  openImage?: (media: MediaRef) => void;
 }) {
   useI18n();
   const {palette} = useTheme();
@@ -368,11 +371,26 @@ export function PaneDock({
             {data?.files?.entries.length === 0 && <Text style={muted}>{t('emptyDirectory')}</Text>}
             {data?.file && (
               <>
-                <Text selectable style={[mono, styles.preview, {backgroundColor: palette.card}]}>
-                  {data.file.binary
-                    ? t('binaryPreviewUnavailable')
-                    : data.file.content || t('emptyFile')}
-                </Text>
+                {data.file.image ? (
+                  <MediaThumb
+                    mac={mac}
+                    media={data.file.image}
+                    onPress={
+                      openImage
+                        ? () => {
+                            const img = data.file?.image;
+                            if (img) openImage(img);
+                          }
+                        : undefined
+                    }
+                  />
+                ) : (
+                  <Text selectable style={[mono, styles.preview, {backgroundColor: palette.card}]}>
+                    {data.file.binary
+                      ? t('binaryPreviewUnavailable')
+                      : data.file.content || t('emptyFile')}
+                  </Text>
+                )}
                 {data.file.truncated && <Text style={muted}>{t('filePreviewTruncated')}</Text>}
               </>
             )}

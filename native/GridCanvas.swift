@@ -9,6 +9,19 @@ struct Span: Decodable {
   var bold: Bool
   var inverse: Bool
 }
+struct GridImage: Decodable {
+  var id: String
+  var mediaId: String
+  var name: String
+  var filePath: String?
+  var row: Int
+  var col: Int
+  var cols: Int
+  var rows: Int
+  var width: Int?
+  var height: Int?
+  var mode: String?
+}
 struct Grid: Decodable {
   var run: String?
   var thread: String?
@@ -19,6 +32,7 @@ struct Grid: Decodable {
   var cursorX: Int
   var cursorY: Int
   var lines: [[Span]]
+  var images: [GridImage]?
   var stamp: String
 }
 
@@ -141,7 +155,12 @@ private extension Grid {
     visual.columns = maxCols
     visual.lines = []
     visual.cursorVisible = false
+    let sourceImages = images ?? []
+    var rowStarts = Array(repeating: 0, count: max(0, rows))
+    var rowEnds = Array(repeating: 0, count: max(0, rows))
+    var mappedImages: [GridImage] = []
     for y in 0..<max(0, rows) {
+      rowStarts[y] = visual.lines.count
       let hasCursor = cursorVisible != false && y == cursorY && cursorX >= 0 && cursorX < columns
       var line = ReflowLine(columns: maxCols, cursor: hasCursor ? cursorX : nil)
       if lines.indices.contains(y) {
@@ -156,7 +175,75 @@ private extension Grid {
         visual.cursorVisible = true
       }
       visual.lines.append(contentsOf: line.visualLines)
+      rowEnds[y] = max(rowStarts[y], visual.lines.count - 1)
+      // Insert reserved blank rows immediately beneath inline-anchored filename rows
+      // so the image draws crisply without overlapping any terminal text.
+      for var img in sourceImages where img.mode == "inline" && img.row == y {
+        let imgCols = max(6, min(maxCols - 2, img.cols))
+        let ratio = (img.width ?? 0) > 0 && (img.height ?? 0) > 0
+          ? CGFloat(img.height!) / CGFloat(img.width!)
+          : 0.75
+        let imgRows = max(4, min(14, Int(round(CGFloat(imgCols) * 0.5 * ratio))))
+        img.row = visual.lines.count
+        img.col = min(1, max(0, maxCols - imgCols))
+        img.cols = imgCols
+        img.rows = imgRows
+        img.mode = "overlay"
+        mappedImages.append(img)
+        visual.lines.append(contentsOf: Array(repeating: [], count: imgRows))
+      }
     }
+    for var img in sourceImages where img.mode != "inline" {
+      guard rows > 0 else { continue }
+      let srcStart = max(0, min(rows - 1, img.row))
+      let srcEnd = max(srcStart, min(rows - 1, img.row + max(1, img.rows) - 1))
+      img.row = rowStarts[srcStart]
+      img.rows = max(2, rowEnds[srcEnd] - rowStarts[srcStart] + 1)
+      img.col = max(0, min(maxCols - 4, img.col))
+      img.cols = max(4, min(maxCols - img.col, img.cols))
+      img.mode = "overlay"
+      mappedImages.append(img)
+    }
+    visual.images = mappedImages.isEmpty ? nil : mappedImages
+    visual.rows = visual.lines.count
+    return visual
+  }
+
+  func withInlineImages() -> Grid {
+    guard let sourceImages = images, sourceImages.contains(where: { $0.mode == "inline" }) else {
+      return self
+    }
+    var visual = self
+    visual.lines = []
+    var rowStarts = Array(repeating: 0, count: max(0, rows))
+    var rowEnds = Array(repeating: 0, count: max(0, rows))
+    var mappedImages: [GridImage] = []
+    for y in 0..<max(0, rows) {
+      rowStarts[y] = visual.lines.count
+      if y == cursorY { visual.cursorY = visual.lines.count }
+      visual.lines.append(lines.indices.contains(y) ? lines[y] : [])
+      rowEnds[y] = rowStarts[y]
+      for var img in sourceImages where img.mode == "inline" && img.row == y {
+        let imgCols = max(6, min(max(6, columns - 2), img.cols))
+        let imgRows = max(4, min(14, img.rows))
+        img.row = visual.lines.count
+        img.col = max(0, min(max(0, columns - imgCols), img.col))
+        img.cols = imgCols
+        img.rows = imgRows
+        img.mode = "overlay"
+        mappedImages.append(img)
+        visual.lines.append(contentsOf: Array(repeating: [], count: imgRows))
+      }
+    }
+    for var img in sourceImages where img.mode != "inline" {
+      guard rows > 0 else { continue }
+      let srcStart = max(0, min(rows - 1, img.row))
+      let srcEnd = max(srcStart, min(rows - 1, img.row + max(1, img.rows) - 1))
+      img.row = rowStarts[srcStart]
+      img.rows = max(2, rowEnds[srcEnd] - rowStarts[srcStart] + 1)
+      mappedImages.append(img)
+    }
+    visual.images = mappedImages.isEmpty ? nil : mappedImages
     visual.rows = visual.lines.count
     return visual
   }
@@ -182,6 +269,11 @@ private func ttyColor(_ s: String, _ fg: Bool) -> UIColor {
   return fg ? .white : .black
 }
 final class GridCanvas: UIView {
+  private static let imageCache: NSCache<NSString, UIImage> = {
+    let cache = NSCache<NSString, UIImage>()
+    cache.countLimit = 48
+    return cache
+  }()
   var grid: Grid?
   var activateInput: (() -> Void)?
   override func accessibilityActivate() -> Bool {
@@ -193,6 +285,33 @@ final class GridCanvas: UIView {
   var fontSize: CGFloat = 13
   var horizontalScale: CGFloat = 1
   var fitsWideGlyphs = false
+
+  private func cachedImage(at filePath: String?) -> UIImage? {
+    guard let filePath, !filePath.isEmpty else { return nil }
+    let key = filePath as NSString
+    if let hit = Self.imageCache.object(forKey: key) { return hit }
+    let path = filePath.hasPrefix("file://") ? (URL(string: filePath)?.path ?? filePath) : filePath
+    guard let img = UIImage(contentsOfFile: path) else { return nil }
+    Self.imageCache.setObject(img, forKey: key)
+    return img
+  }
+
+  private func boxFor(_ img: GridImage) -> CGRect {
+    CGRect(
+      x: CGFloat(img.col) * cell,
+      y: CGFloat(img.row) * row,
+      width: CGFloat(max(1, img.cols)) * cell,
+      height: CGFloat(max(1, img.rows)) * row
+    )
+  }
+
+  func imageHit(at point: CGPoint) -> GridImage? {
+    guard let images = grid?.images, !images.isEmpty else { return nil }
+    for img in images.reversed() {
+      if boxFor(img).insetBy(dx: -4, dy: -4).contains(point) { return img }
+    }
+    return nil
+  }
   override func draw(_ rect: CGRect) {
     guard let grid else { return }
     UIColor.black.setFill()
@@ -234,6 +353,54 @@ final class GridCanvas: UIView {
           origin = .zero
         }
         text.draw(at: origin, withAttributes: attributes)
+        context?.restoreGState()
+      }
+    }
+    if let images = grid.images, !images.isEmpty {
+      let context = UIGraphicsGetCurrentContext()
+      for img in images {
+        let box = boxFor(img)
+        guard box.intersects(rect) else { continue }
+        let insetBox = box.insetBy(dx: 2, dy: 2)
+        guard insetBox.width >= 8, insetBox.height >= 8 else { continue }
+        context?.saveGState()
+        if let uiImage = cachedImage(at: img.filePath), uiImage.size.width > 0, uiImage.size.height > 0 {
+          let scale = min(insetBox.width / uiImage.size.width, insetBox.height / uiImage.size.height)
+          let drawSize = CGSize(width: uiImage.size.width * scale, height: uiImage.size.height * scale)
+          let drawRect = CGRect(
+            x: insetBox.minX,
+            y: insetBox.minY + (insetBox.height - drawSize.height) / 2,
+            width: drawSize.width,
+            height: drawSize.height
+          )
+          let clipPath = UIBezierPath(roundedRect: drawRect, cornerRadius: 6)
+          clipPath.addClip()
+          UIColor(white: 0.12, alpha: 1).setFill()
+          UIRectFill(drawRect)
+          uiImage.draw(in: drawRect)
+          UIColor.white.withAlphaComponent(0.18).setStroke()
+          clipPath.lineWidth = 1
+          clipPath.stroke()
+        } else {
+          let clipPath = UIBezierPath(roundedRect: insetBox, cornerRadius: 6)
+          UIColor(white: 0.13, alpha: 1).setFill()
+          clipPath.fill()
+          UIColor.white.withAlphaComponent(0.15).setStroke()
+          clipPath.lineWidth = 0.75
+          clipPath.stroke()
+          let label = ("🖼 " + img.name) as NSString
+          let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedSystemFont(ofSize: max(10, min(12, fontSize)), weight: .medium),
+            .foregroundColor: UIColor(white: 0.72, alpha: 1),
+          ]
+          let size = label.size(withAttributes: attrs)
+          let origin = CGPoint(
+            x: insetBox.minX + max(8, (insetBox.width - size.width) / 2),
+            y: insetBox.minY + max(4, (insetBox.height - size.height) / 2)
+          )
+          clipPath.addClip()
+          label.draw(at: origin, withAttributes: attrs)
+        }
         context?.restoreGState()
       }
     }
@@ -280,6 +447,7 @@ private final class TTYField: UITextView {
   @objc var committed: ((String) -> Void)?
   @objc var inputTapped: ((String) -> Void)?
   @objc var inputBlurred: ((String) -> Void)?
+  @objc var imageTapped: ((String, String) -> Void)?
   @objc var viewportChanged: ((String, Int, Int) -> Void)?
   private var reportedViewport: CGSize?
   @objc var positionChanged: ((String, CGPoint) -> Void)?
@@ -401,7 +569,13 @@ private final class TTYField: UITextView {
     committed?(input)
   }
   func textViewDidEndEditing(_ textView: UITextView) { inputBlurred?(owner) }
-  @objc private func requestInput() { inputTapped?(owner) }
+  @objc private func requestInput(_ gesture: UITapGestureRecognizer? = nil) {
+    if let gesture, let hit = canvas.imageHit(at: gesture.location(in: canvas)) {
+      imageTapped?(owner, hit.mediaId)
+      return
+    }
+    inputTapped?(owner)
+  }
   private let canvas = GridCanvas()
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -416,7 +590,7 @@ private final class TTYField: UITextView {
     minimumZoomScale = 1.0
     maximumZoomScale = 1.0
     delegate = self
-    let tap = UITapGestureRecognizer(target: self, action: #selector(requestInput))
+    let tap = UITapGestureRecognizer(target: self, action: #selector(requestInput(_:)))
     tap.require(toFail: panGestureRecognizer)
     tap.require(toFail: doubleTap)
     addGestureRecognizer(doubleTap)
@@ -505,9 +679,12 @@ private final class TTYField: UITextView {
       )
       if metrics == lastMetrics {
         // Preserve active pinch-zoom and pan position across live TUI frame updates.
-        canvas.grid = sourceGrid
-        canvas.setNeedsDisplay()
-        return
+        let prepared = sourceGrid.withInlineImages()
+        if prepared.rows == canvas.grid?.rows {
+          canvas.grid = prepared
+          canvas.setNeedsDisplay()
+          return
+        }
       }
       resetZoom()
       lastMetrics = metrics
@@ -524,8 +701,9 @@ private final class TTYField: UITextView {
     if let sourceGrid, width > 0 {
       switch activeMode {
       case .original, .auto:
-        break
+        grid = sourceGrid.withInlineImages()
       case .fit:
+        grid = sourceGrid.withInlineImages()
         guard sourceGrid.columns > 0 else { break }
         let columns = CGFloat(sourceGrid.columns)
         let ratio = width / (columns * baseCell)

@@ -60,6 +60,30 @@ export interface Catalog {
   sessions: Session[];
   projects: {id: string; name: string}[];
 }
+export interface MediaRef {
+  id: string;
+  name: string;
+  mime: string;
+  width?: number;
+  height?: number;
+  status?: string;
+  prompt?: string;
+  sourcePath?: string;
+}
+export interface TerminalImage {
+  id: string;
+  mediaId: string;
+  name: string;
+  mime: string;
+  row: number;
+  col: number;
+  cols: number;
+  rows: number;
+  width?: number;
+  height?: number;
+  mode?: 'overlay' | 'inline';
+  filePath?: string;
+}
 export interface Item {
   id: string;
   clientUserMessageId?: string;
@@ -69,6 +93,8 @@ export interface Item {
   exitCode?: number;
   status?: string;
   files?: {path: string; diff: string}[];
+  images?: MediaRef[];
+  imageLinks?: Record<string, MediaRef>;
 }
 export interface PickedFile {
   name: string;
@@ -194,6 +220,7 @@ export interface ScreenFrame {
   rows: number;
   altScreen?: boolean;
   frameID?: string;
+  images?: TerminalImage[];
 }
 export interface PaneSyncResult {
   stamp: string;

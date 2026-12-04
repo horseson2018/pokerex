@@ -225,6 +225,92 @@ typealias PFCallback = (String?, String?) -> Void
       return try self.json(result)
     }
   }
+  private func mediaCacheDirectory() throws -> URL {
+    let base = try FileManager.default.url(
+      for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    let dir = base.appendingPathComponent("pokerex-media", isDirectory: true)
+    if !FileManager.default.fileExists(atPath: dir.path) {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    return dir
+  }
+  @objc func cacheMedia(_ id: String, mime: String, base64: String, reply: @escaping PFCallback) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let safeId = id.replacingOccurrences(
+          of: "[^A-Za-z0-9_.-]", with: "_", options: .regularExpression)
+        guard !safeId.isEmpty, let data = Data(base64Encoded: base64), !data.isEmpty else {
+          throw FerryError("图片编码无效")
+        }
+        let ext: String
+        switch mime.lowercased() {
+        case "image/jpeg", "image/jpg": ext = "jpg"
+        case "image/webp": ext = "webp"
+        case "image/gif": ext = "gif"
+        default: ext = "png"
+        }
+        let dir = try self.mediaCacheDirectory()
+        let file = dir.appendingPathComponent("\(safeId).\(ext)")
+        try data.write(to: file, options: .atomic)
+        // Best-effort LRU cap at 64 MB
+        if let items = try? FileManager.default.contentsOfDirectory(
+          at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+          options: .skipsHiddenFiles)
+        {
+          var sized = items.compactMap { url -> (URL, Int, Date)? in
+            guard let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else {
+              return nil
+            }
+            return (url, vals.fileSize ?? 0, vals.contentModificationDate ?? .distantPast)
+          }
+          var total = sized.reduce(0) { $0 + $1.1 }
+          if total > 64 * 1024 * 1024 {
+            sized.sort { $0.2 < $1.2 }
+            for entry in sized where total > 48 * 1024 * 1024 && entry.0 != file {
+              try? FileManager.default.removeItem(at: entry.0)
+              total -= entry.1
+            }
+          }
+        }
+        reply(file.absoluteString, nil)
+      } catch {
+        reply(nil, error.localizedDescription)
+      }
+    }
+  }
+  @objc func shareMedia(_ filePath: String, reply: @escaping PFCallback) {
+    do {
+      let dir = try mediaCacheDirectory().standardizedFileURL
+      let rawURL = filePath.hasPrefix("file://")
+        ? URL(string: filePath)
+        : URL(fileURLWithPath: filePath)
+      guard let url = rawURL?.standardizedFileURL,
+        url.path.hasPrefix(dir.path + "/"),
+        FileManager.default.fileExists(atPath: url.path)
+      else {
+        throw FerryError("图片文件暂不可用")
+      }
+      guard var parent = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        .flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
+      else {
+        throw FerryError("当前界面暂不支持分享")
+      }
+      while let next = parent.presentedViewController { parent = next }
+      let activityItems: [Any] = [UIImage(contentsOfFile: url.path) ?? url]
+      let sheet = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+      if let pop = sheet.popoverPresentationController {
+        pop.sourceView = parent.view
+        pop.sourceRect = CGRect(
+          x: parent.view.bounds.midX, y: parent.view.bounds.midY, width: 1, height: 1)
+        pop.permittedArrowDirections = []
+      }
+      parent.present(sheet, animated: true) {
+        reply("ok", nil)
+      }
+    } catch {
+      reply(nil, error.localizedDescription)
+    }
+  }
   @objc func systemState(_ reply: @escaping PFCallback) {
     DispatchQueue.main.async {
       do {

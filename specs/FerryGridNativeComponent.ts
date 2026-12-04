@@ -20,5 +20,6 @@ export interface NativeProps extends ViewProps {
   onCommit?: CodegenTypes.DirectEventHandler<Readonly<{text: string}>>;
   onInputTap?: CodegenTypes.DirectEventHandler<Readonly<{owner: string}>>;
   onInputBlur?: CodegenTypes.DirectEventHandler<Readonly<{owner: string}>>;
+  onImageTap?: CodegenTypes.DirectEventHandler<Readonly<{owner: string; mediaId: string}>>;
 }
 export default codegenNativeComponent<NativeProps>('FerryGrid') as HostComponent<NativeProps>;

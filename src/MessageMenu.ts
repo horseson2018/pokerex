@@ -3,11 +3,14 @@ import {createContext, useContext} from 'react';
 import {ActionSheetIOS} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {haptic} from './theme';
+import type {MediaRef} from './types';
 
 export const MessageActions = createContext<{
+  mac?: string;
   macHost: string;
   quote?: (text: string) => void;
   terminal?: () => void;
+  openImage?: (media: MediaRef) => void;
 }>({macHost: ''});
 export function useMessageMenu(text: string) {
   const {t} = useI18n();

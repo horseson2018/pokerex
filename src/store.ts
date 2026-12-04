@@ -147,6 +147,9 @@ class PhoneStore {
   initialized = false;
   alert = '';
   connections = new Map<string, Connection>();
+  mediaUris = new Map<string, string>();
+  mediaErrors = new Map<string, string>();
+  mediaPending = new Map<string, Promise<string | undefined>>();
   status = new Map<string, string>();
   subscribe = (f: () => void) => {
     this.listeners.add(f);
@@ -499,6 +502,61 @@ class PhoneStore {
     )
       throw Error(translateText('cannotReadImage'));
     return images.slice(0, limit);
+  }
+  mediaKey(mac: string, mediaId: string, variant: 'thumb' | 'full' = 'thumb') {
+    return `${mac}:${mediaId}:${variant}`;
+  }
+  mediaUri(mac: string, mediaId: string, variant: 'thumb' | 'full' = 'thumb') {
+    return this.mediaUris.get(this.mediaKey(mac, mediaId, variant));
+  }
+  mediaError(mac: string, mediaId: string, variant: 'thumb' | 'full' = 'thumb') {
+    return this.mediaErrors.get(this.mediaKey(mac, mediaId, variant));
+  }
+  loadMedia(mac: string, mediaId: string, variant: 'thumb' | 'full' = 'thumb') {
+    const cacheKey = this.mediaKey(mac, mediaId, variant);
+    const existing = this.mediaUris.get(cacheKey);
+    if (existing) return Promise.resolve(existing);
+    const inflight = this.mediaPending.get(cacheKey);
+    if (inflight) return inflight;
+    if (!mac || !mediaId || mediaId.startsWith('pending_')) return Promise.resolve(undefined);
+    const task = (async () => {
+      try {
+        this.mediaErrors.delete(cacheKey);
+        const res = await this.rpc<{
+          id: string;
+          name: string;
+          mime: string;
+          width?: number;
+          height?: number;
+          data: string;
+        }>(mac, 'readMedia', {mediaId, variant});
+        let uri: string;
+        if (typeof Native.cacheMedia === 'function') {
+          try {
+            uri = await Native.cacheMedia(`${mac}_${mediaId}_${variant}`, res.mime, res.data);
+          } catch {
+            uri = `data:${res.mime};base64,${res.data}`;
+          }
+        } else {
+          uri = `data:${res.mime};base64,${res.data}`;
+        }
+        if (this.mediaUris.size >= 160) {
+          const oldest = this.mediaUris.keys().next().value as string | undefined;
+          if (oldest) this.mediaUris.delete(oldest);
+        }
+        this.mediaUris.set(cacheKey, uri);
+        this.changed();
+        return uri;
+      } catch (e) {
+        this.mediaErrors.set(cacheKey, e instanceof Error ? e.message : String(e));
+        this.changed();
+        return undefined;
+      } finally {
+        this.mediaPending.delete(cacheKey);
+      }
+    })();
+    this.mediaPending.set(cacheKey, task);
+    return task;
   }
   uploadImage(
     mac: string,

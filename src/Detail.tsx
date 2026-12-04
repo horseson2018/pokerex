@@ -30,9 +30,11 @@ import {
   type ScreenFrame,
   type Detail,
   type Location,
+  type MediaRef,
   type Notice,
   type Pane,
   type Target,
+  type TerminalImage,
   type Turn,
   type WidthMode,
 } from './types';
@@ -64,6 +66,7 @@ import {
   Timeline,
 } from './Conversation';
 import {ImageTray, uploadAttachments, type AttachmentUpdate} from './ImageTray';
+import {ImageViewer} from './ImageViewer';
 import {confirmDeletePane, openPane, type Nav} from './Pages';
 import {AgentLink} from './AgentLink';
 import {DetailSwitch} from './DetailSwitch';
@@ -315,6 +318,8 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   const lastPreview = useRef<{turn?: string; text: string} | undefined>(undefined);
   const [enteringReply, setEnteringReply] = useState<ReturnType<typeof replyIdentities>[number]>();
   const [frame, setFrame] = useState(''),
+    [screenImages, setScreenImages] = useState<TerminalImage[]>([]),
+    [viewingMedia, setViewingMedia] = useState<MediaRef>(),
     [end, setEnd] = useState(savedPages.end);
   const outboxKey = key(mac, 'outbox', id);
   const localMessages = phone.outbox(outboxKey);
@@ -595,6 +600,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           frameID.current = r.screen.frameID || r.screenHash || '';
           const {columns, rows, altScreen} = r.screen;
           setGridSize({columns, rows, alt: !!altScreen});
+          setScreenImages(r.screen.images ?? []);
           if (lastScreen.current !== serialized) {
             lastScreen.current = serialized;
             setFrame(serialized);
@@ -931,14 +937,43 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     },
     [draftKey],
   );
+  useEffect(() => {
+    if (!c?.ready || !screenImages.length) return;
+    for (const img of screenImages) {
+      if (!phone.mediaUri(mac, img.mediaId, 'thumb')) {
+        phone.loadMedia(mac, img.mediaId, 'thumb').catch(() => {});
+      }
+    }
+  }, [mac, c?.ready, screenImages]);
+  const mediaRevision = screenImages
+    .map((img) => phone.mediaUri(mac, img.mediaId, 'thumb') || '')
+    .join('|');
+  const snapshotForGrid = useMemo(() => {
+    if (!frame || !screenImages.length) return frame;
+    try {
+      const parsed = JSON.parse(frame) as ScreenFrame;
+      if (!parsed.images?.length) return frame;
+      const hydrated = parsed.images.map((img) => {
+        const uri = phone.mediaUri(mac, img.mediaId, 'thumb');
+        return uri ? {...img, filePath: uri} : img;
+      });
+      return JSON.stringify({...parsed, images: hydrated});
+    } catch {
+      return frame;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame, mac, screenImages.length, mediaRevision]);
+
   const macHost = phone.lanHost(mac);
   const messageActions = useMemo(
     () => ({
+      mac,
       macHost,
       terminal: () => switchMode('终端'),
       quote: writable && !loc.request && !loc.event ? quote : undefined,
+      openImage: setViewingMedia,
     }),
-    [macHost, writable, loc.request, loc.event, quote, switchMode],
+    [mac, macHost, writable, loc.request, loc.event, quote, switchMode],
   );
   function sendKey(args: Record<string, string>) {
     if (!c || current.current !== '终端' || !writeReady('screen')) return;
@@ -1459,10 +1494,23 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             }}
             widthMode={widthMode}
             fontScale={1}
-            snapshot={frame}
+            snapshot={snapshotForGrid}
             inputLabel={translateText('terminalInput')}
             screenLabel={translateText('terminalScreen')}
             keyboardActive={!line && keyboard && screenReady}
+            onImageTap={({nativeEvent}) => {
+              if (nativeEvent.owner !== id) return;
+              const hit = screenImages.find((img) => img.mediaId === nativeEvent.mediaId);
+              if (hit) {
+                setViewingMedia({
+                  id: hit.mediaId,
+                  name: hit.name,
+                  mime: hit.mime,
+                  width: hit.width,
+                  height: hit.height,
+                });
+              }
+            }}
             onInputTap={({nativeEvent}) => {
               if (nativeEvent.owner !== id || current.current !== '终端' || !writeReady('screen'))
                 return;
@@ -1511,6 +1559,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           target={t}
           close={() => setDockOpen(false)}
           writable={chatReady}
+          openImage={setViewingMedia}
           send={async (text) => {
             const sent = await action('send', {text, turn: turn || ''});
             if (sent) switchMode('会话');
@@ -1518,6 +1567,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           }}
         />
       )}
+      <ImageViewer mac={mac} media={viewingMedia} onClose={() => setViewingMedia(undefined)} />
     </View>
   );
 }

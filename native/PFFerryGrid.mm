@@ -55,6 +55,12 @@ using namespace facebook::react;
       auto emitter = std::static_pointer_cast<const FerryGridEventEmitter>(view->_eventEmitter);
       emitter->onCommit({std::string(text.UTF8String ?: "")});
     };
+    _grid.imageTapped = ^(NSString *owner, NSString *mediaId) {
+      PFFerryGrid *view = weakSelf;
+      if (!view || !view->_eventEmitter) return;
+      auto emitter = std::static_pointer_cast<const FerryGridEventEmitter>(view->_eventEmitter);
+      emitter->onImageTap({std::string(owner.UTF8String ?: ""), std::string(mediaId.UTF8String ?: "")});
+    };
   }
   return self;
 }

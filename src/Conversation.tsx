@@ -4,7 +4,7 @@ import {Linking, Pressable, ScrollView, StyleSheet, Text, View} from 'react-nati
 import Native from '../specs/NativeFerry';
 import type {RowBox} from './reading';
 import {useChatPosition} from './useChatPosition';
-import type {Approval, Detail, Item, ScreenPrompt, Turn} from './types';
+import type {Approval, Detail, Item, MediaRef, ScreenPrompt, Turn} from './types';
 import {
   bubblePosition,
   ChatBubble,
@@ -12,6 +12,7 @@ import {
   UserBubble,
   type BubblePosition,
 } from './ChatBubble';
+import {MediaThumb} from './ImageViewer';
 import {useReduceMotion} from './NavStack';
 import type {LocalMessage} from './outbox';
 import {useTheme} from './theme';
@@ -43,9 +44,28 @@ interface Block {
 const markdownCache = new Map<string, Block[]>();
 const plain = (text: string) =>
   !!text && !/^\s/.test(text) && !/[\n\r!-/\x3a-\x40\x5b-`{-~]/.test(text);
-const Markdown = memo(function MarkdownBody({text, menu}: {text: string; menu: () => void}) {
+const Markdown = memo(function MarkdownBody({
+  text,
+  menu,
+  imageLinks,
+  openImage,
+}: {
+  text: string;
+  menu: () => void;
+  imageLinks?: Record<string, MediaRef>;
+  openImage?: (media: MediaRef) => void;
+}) {
   const {palette} = useTheme();
   const [parsed, setParsed] = useState<{text: string; blocks: Block[]} | undefined>();
+  const resolveLinkMedia = (link: string): MediaRef | undefined => {
+    if (!link || !imageLinks) return undefined;
+    if (imageLinks[link]) return imageLinks[link];
+    const clean = link.startsWith('file://') ? decodeURIComponent(link.slice(7)) : link;
+    if (imageLinks[clean]) return imageLinks[clean];
+    return Object.values(imageLinks).find(
+      (m) => m.sourcePath && (m.sourcePath === clean || 'file://' + m.sourcePath === link),
+    );
+  };
   useEffect(() => {
     if (plain(text) || markdownCache.has(text)) return;
     let alive = true;
@@ -97,25 +117,30 @@ const Markdown = memo(function MarkdownBody({text, menu}: {text: string; menu: (
               ]}
             >
               {b.marker ? b.marker + '  ' : ''}
-              {b.runs?.map((r, n) => (
-                <Text
-                  key={n}
-                  onPress={
-                    /^https?:\/\//.test(r.link)
-                      ? () => Linking.openURL(r.link).catch(() => {})
-                      : undefined
-                  }
-                  style={{
-                    fontWeight: r.bold ? '700' : undefined,
-                    fontStyle: r.italic ? 'italic' : undefined,
-                    fontFamily: r.code ? 'Menlo' : undefined,
-                    color: r.link ? palette.ink : undefined,
-                    textDecorationLine: r.link ? 'underline' : undefined,
-                  }}
-                >
-                  {r.text}
-                </Text>
-              ))}
+              {b.runs?.map((r, n) => {
+                const linkedMedia = resolveLinkMedia(r.link);
+                return (
+                  <Text
+                    key={n}
+                    onPress={
+                      linkedMedia && openImage
+                        ? () => openImage(linkedMedia)
+                        : /^https?:\/\//.test(r.link)
+                        ? () => Linking.openURL(r.link).catch(() => {})
+                        : undefined
+                    }
+                    style={{
+                      fontWeight: r.bold ? '700' : undefined,
+                      fontStyle: r.italic ? 'italic' : undefined,
+                      fontFamily: r.code ? 'Menlo' : undefined,
+                      color: r.link ? palette.ink : undefined,
+                      textDecorationLine: r.link ? 'underline' : undefined,
+                    }}
+                  >
+                    {r.text}
+                  </Text>
+                );
+              })}
             </Text>
           )}
         </View>
@@ -165,9 +190,11 @@ function CodeBlock({language, body, menu}: {language?: string; body: string; men
 }
 const isAssistant = (item?: Item) =>
   item?.type === 'agentMessage' || item?.type === '历史索引 · Agent';
+const isGeneratedImage = (item?: Item) => item?.type === 'imageGeneration';
 const isUser = (item?: Item) =>
   item?.type === 'userMessage' || item?.type === 'localImage' || item?.type === '历史索引 · 用户';
-const isVisibleItem = (item: Item) => !isAssistant(item) || !!item.text?.trim();
+const isVisibleItem = (item: Item) =>
+  !isAssistant(item) || !!item.text?.trim() || !!item.images?.length;
 
 type ReplyIdentity = {turn: string; id: string};
 export const replyKey = ({turn, id}: ReplyIdentity) => JSON.stringify([turn, id]);
@@ -217,10 +244,24 @@ function toolKind(item: Item): {icon: string; group: string; short: string} {
 function ToolDetailBody({item}: {item: Item}) {
   useI18n();
   const {palette} = useTheme();
+  const {mac, openImage} = useContext(MessageActions);
   const files = item.files || [];
   const mono = [styles.mono, {color: palette.ink}];
   return (
     <>
+      {!!item.images?.length && (
+        <View style={styles.mediaStrip}>
+          {item.images.map((img) => (
+            <MediaThumb
+              key={img.id}
+              mac={mac}
+              media={img}
+              compact
+              onPress={openImage ? () => openImage(img) : undefined}
+            />
+          ))}
+        </View>
+      )}
       {!!item.text && (
         <Text selectable style={mono}>
           {item.text}
@@ -437,6 +478,63 @@ function UserText({text}: {text: string}) {
   );
 }
 
+function GeneratedImageCard({item, enter}: {item: Item; enter: boolean}) {
+  useI18n();
+  const {palette} = useTheme();
+  const {mac, openImage} = useContext(MessageActions);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const images = item.images ?? [];
+  const failed = item.status === 'failed' || (!!item.output && !images.length);
+  return (
+    <ChatBubble side="assistant" enter={enter}>
+      {failed ? (
+        <View style={styles.mediaGallery}>
+          <Text style={[s.label, {color: palette.ink}]}>{t('imageGenFailed')}</Text>
+          {!!item.output && (
+            <Text selectable style={[s.muted, {color: palette.secondary}]}>
+              {item.output}
+            </Text>
+          )}
+        </View>
+      ) : (
+        <View style={styles.mediaGallery}>
+          {images.map((img) => (
+            <MediaThumb
+              key={img.id}
+              mac={mac}
+              media={img}
+              onPress={
+                openImage && !img.id.startsWith('pending_') ? () => openImage(img) : undefined
+              }
+            />
+          ))}
+          {!!item.text && (
+            <View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setPromptOpen((v) => !v)}
+                style={styles.promptLink}
+              >
+                <Text style={[styles.caption, {color: palette.secondary}]}>{t('imagePrompt')}</Text>
+                <SymbolIcon
+                  name={promptOpen ? 'chevron.down' : 'chevron.right'}
+                  size={9}
+                  color={palette.muted}
+                />
+              </Pressable>
+              {promptOpen && (
+                <Text selectable style={[styles.caption, {color: palette.secondary, marginTop: 4}]}>
+                  {item.text}
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
+      )}
+    </ChatBubble>
+  );
+}
+
 const ChatItem = memo(
   function ItemBody({
     item,
@@ -448,16 +546,31 @@ const ChatItem = memo(
     enter: boolean;
   }) {
     useI18n();
-    const {macHost} = useContext(MessageActions);
+    const {mac, macHost, openImage} = useContext(MessageActions);
     const text =
       item.type === 'localImage' && !item.text?.includes('[图片]')
         ? ['[图片]', item.text].filter(Boolean).join(' ')
         : item.text ?? '';
     const menu = useMessageMenu(text);
+    if (isGeneratedImage(item)) return <GeneratedImageCard item={item} enter={enter} />;
     if (isAssistant(item))
       return (
         <ChatBubble side="assistant" enter={enter} backgroundMenu={menu}>
-          <Markdown text={text} menu={menu} />
+          {!!text.trim() && (
+            <Markdown text={text} menu={menu} imageLinks={item.imageLinks} openImage={openImage} />
+          )}
+          {!!item.images?.length && (
+            <View style={styles.mediaGallery}>
+              {item.images.map((img) => (
+                <MediaThumb
+                  key={img.id}
+                  mac={mac}
+                  media={img}
+                  onPress={openImage ? () => openImage(img) : undefined}
+                />
+              ))}
+            </View>
+          )}
           {extractPreviewUrls(text, macHost).map((url) => (
             <Button
               compact
@@ -470,6 +583,19 @@ const ChatItem = memo(
       );
     return (
       <UserBubble menu={menu} position={position}>
+        {!!item.images?.length && (
+          <View style={styles.mediaStrip}>
+            {item.images.map((img) => (
+              <MediaThumb
+                key={img.id}
+                mac={mac}
+                media={img}
+                compact
+                onPress={openImage ? () => openImage(img) : undefined}
+              />
+            ))}
+          </View>
+        )}
         <UserText text={text} />
       </UserBubble>
     );
@@ -505,7 +631,7 @@ function segmentTurnItems(items: Item[]): TurnSegment[] {
   const out: TurnSegment[] = [];
   for (const item of items) {
     if (!isVisibleItem(item)) continue;
-    if (isUser(item) || isAssistant(item)) {
+    if (isUser(item) || isAssistant(item) || isGeneratedImage(item)) {
       out.push({kind: 'message', key: item.id, item});
     } else {
       const prev = out.at(-1);
@@ -941,4 +1067,7 @@ const styles = StyleSheet.create({
   requestTitle: {flexDirection: 'row', alignItems: 'center', gap: 8},
   preview: {borderRadius: 10, padding: 10},
   choices: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8},
+  mediaGallery: {gap: 8, marginTop: 4},
+  mediaStrip: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4},
+  promptLink: {flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 2},
 });

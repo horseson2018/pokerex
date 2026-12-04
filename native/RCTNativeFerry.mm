@@ -72,6 +72,14 @@ static void (^completion(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock r
 - (void)markdown:(NSString *)text resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
   [_core markdown:text reply:completion(resolve,reject,NO)];
 }
+- (void)cacheMedia:(NSString *)mediaId mime:(NSString *)mime base64:(NSString *)base64 resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+  [_core cacheMedia:mediaId mime:mime base64:base64 reply:completion(resolve,reject,NO)];
+}
+- (void)shareMedia:(NSString *)filePath resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self->_core shareMedia:filePath reply:completion(resolve,reject,YES)];
+  });
+}
 - (void)copy:(NSString *)text { [_core copyText:text]; }
 - (NSString *)uuid { return [NSUUID UUID].UUIDString; }
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(const facebook::react::ObjCTurboModule::InitParams &)params {

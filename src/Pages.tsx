@@ -739,15 +739,11 @@ function SessionTab({
   session,
   panes,
   selectPane,
-  editing,
-  online,
 }: {
   mac: string;
   session: string;
   panes: Pane[];
   selectPane: (pane: Pane) => void;
-  editing?: boolean;
-  online?: boolean;
 }) {
   useI18n();
   const [first] = panes;
@@ -778,19 +774,6 @@ function SessionTab({
         expanded={multiple ? expanded : undefined}
         action={() => (multiple ? toggleDisclosure(expandedKey) : selectPane(first))}
         long={(e) => deleteTab(e)}
-        trailing={
-          editing ? (
-            <IconButton
-              size={30}
-              danger
-              id={'session.tab.delete.' + session + '.' + first.window}
-              icon="trash"
-              label={t('deleteTab')}
-              disabled={!online}
-              onPress={() => deleteTab()}
-            />
-          ) : undefined
-        }
       />
       {expanded && (
         <View style={styles.tabPanes}>
@@ -807,19 +790,6 @@ function SessionTab({
                 haptic('medium');
                 confirmDeletePane(mac, session, p, undefined, anchorFromEvent(e));
               }}
-              trailing={
-                editing ? (
-                  <IconButton
-                    size={30}
-                    danger
-                    id={'session.pane.delete.' + session + '.' + p.id}
-                    icon="trash"
-                    label={t('deletePane')}
-                    disabled={!online}
-                    onPress={() => confirmDeletePane(mac, session, p)}
-                  />
-                ) : undefined
-              }
             />
           ))}
         </View>
@@ -832,15 +802,11 @@ function SessionTabs({
   mac,
   session,
   selectPane,
-  editing,
-  online,
   children,
 }: {
   mac: string;
   session: Session;
   selectPane: (pane: Pane) => void;
-  editing?: boolean;
-  online?: boolean;
   children: React.ReactNode;
 }) {
   useI18n();
@@ -962,8 +928,6 @@ function SessionTabs({
                 session={session.id}
                 panes={panes}
                 selectPane={selectPane}
-                editing={editing}
-                online={online}
               />
             ))}
           </View>
@@ -985,7 +949,6 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
     [filter, setFilter] = useState<SessionFilter>('全部'),
     [filterOpen, setFilterOpen] = useState(false),
     [diagnostics, setDiagnostics] = useState(false),
-    [editingList, setEditingList] = useState(false),
     [editing, setEditing] = useState<Session>();
   const cat = phone.catalog(mac),
     d = phone.device(mac),
@@ -1063,8 +1026,6 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
           mac={mac}
           session={w}
           selectPane={(p) => openPane(nav, mac, w.id, p)}
-          editing={editingList}
-          online={online}
         >
           <Row
             grouped
@@ -1085,19 +1046,6 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
             dot={!pending && online && w.blocks.some(isPaneRunning)}
             action={() => openSession(nav, mac, w, q)}
             long={(e) => menu(w, e)}
-            trailing={
-              editingList ? (
-                <IconButton
-                  size={30}
-                  danger
-                  id={'session.delete.' + w.id}
-                  icon="trash"
-                  label={t('deleteSession')}
-                  disabled={!online}
-                  onPress={() => confirmDeleteSession(mac, w)}
-                />
-              ) : undefined
-            }
           />
         </SessionTabs>
       );
@@ -1138,13 +1086,6 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
                 {d?.name || 'Mac'} · {phone.statusText(mac) || t('cachedOffline')}
               </Text>
             </View>
-            <Button
-              compact
-              primary={editingList}
-              id="list.edit"
-              label={t(editingList ? 'done' : 'edit')}
-              onPress={() => setEditingList((v) => !v)}
-            />
             <IconButton
               size={34}
               icon="arrow.clockwise"
@@ -1475,7 +1416,6 @@ export function Panes({
   const blocks = w?.blocks ?? [];
   const [filter, setFilter] = useState(windowID);
   const [creation, setCreation] = useState<PaneCreation>();
-  const [editingList, setEditingList] = useState(false);
   useEffect(() => setFilter(windowID), [windowID, session, mac]);
   const tabs = panesByTab(blocks);
   const selected = filter === windowID || tabs.some(([id]) => id === filter) ? filter : undefined;
@@ -1528,18 +1468,7 @@ export function Panes({
     <>
       <ScrollView keyboardDismissMode="interactive" contentContainerStyle={s.body}>
         <View style={styles.group}>
-          <View style={s.between}>
-            <Title>{w?.name || t('paneClosed')}</Title>
-            {w && (
-              <Button
-                compact
-                primary={editingList}
-                id="panes.edit"
-                label={t(editingList ? 'done' : 'edit')}
-                onPress={() => setEditingList((v) => !v)}
-              />
-            )}
-          </View>
+          <Title>{w?.name || t('paneClosed')}</Title>
           {w && (
             <Text style={[s.muted, {color: palette.secondary}]}>
               {selected !== undefined && !panes.length
@@ -1555,16 +1484,6 @@ export function Panes({
             </Text>
           )}
         </View>
-        {w && editingList && (
-          <Button
-            danger
-            icon="trash"
-            id="panes.deleteSession"
-            label={t('deleteSession')}
-            disabled={!online}
-            onPress={() => confirmDeleteSession(mac, w, () => nav({page: 'list', mac}, true))}
-          />
-        )}
         {w && (
           <PaneChips
             mac={mac}
@@ -1603,25 +1522,7 @@ export function Panes({
             <GroupedSection
               key={id}
               title={tabName}
-              action={
-                editingList ? (
-                  <Button
-                    compact
-                    danger
-                    icon="trash"
-                    id={'panes.deleteTab.' + id}
-                    label={t('deleteTab')}
-                    disabled={!online}
-                    onPress={() =>
-                      confirmDeleteTab(mac, session, id, tabName, tabPanes.length, () => {
-                        if (filter === id) setFilter(undefined);
-                      })
-                    }
-                  />
-                ) : (
-                  addPanel(id, anchor, !online || !anchor)
-                )
-              }
+              action={addPanel(id, anchor, !online || !anchor)}
             >
               {tabPanes.map((p) => (
                 <Row
@@ -1654,19 +1555,6 @@ export function Panes({
                       ],
                     });
                   }}
-                  trailing={
-                    editingList ? (
-                      <IconButton
-                        size={30}
-                        danger
-                        id={'panes.deletePane.' + p.id}
-                        icon="trash"
-                        label={t('deletePane')}
-                        disabled={!online}
-                        onPress={() => confirmDeletePane(mac, session, p)}
-                      />
-                    ) : undefined
-                  }
                 />
               ))}
             </GroupedSection>

@@ -1156,16 +1156,6 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           />
         )}
       </Pressable>
-      {canSwitch && mode === '会话' && !loc.event && !loc.request && (
-        <IconButton
-          id="chat.search"
-          icon={searchOpen ? 'xmark' : 'magnifyingglass'}
-          size={28}
-          primary={searchOpen}
-          label={translateText(searchOpen ? 'closeSearch' : 'searchChat')}
-          onPress={toggleChatSearch}
-        />
-      )}
       {!loc.event && !loc.request && unlinked && (!autoEligible || associationDone) && (
         <AgentLink loc={loc} pane={pane} nav={nav} />
       )}
@@ -1187,12 +1177,35 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           darkSurface,
           right:
             !loc.event && !loc.request ? (
-              <IconButton
-                icon="folder"
-                label={translateText('workbench')}
-                darkSurface={darkSurface}
-                onPress={() => setDockOpen(true)}
-              />
+              <>
+                {canSwitch && mode === '会话' && (
+                  <IconButton
+                    id="chat.search"
+                    icon={searchOpen ? 'xmark' : 'magnifyingglass'}
+                    size={34}
+                    primary={searchOpen}
+                    darkSurface={darkSurface}
+                    label={translateText(searchOpen ? 'closeSearch' : 'searchChat')}
+                    onPress={toggleChatSearch}
+                  />
+                )}
+                <IconButton
+                  icon="folder"
+                  size={34}
+                  label={translateText('workbench')}
+                  darkSurface={darkSurface}
+                  onPress={() => setDockOpen(true)}
+                />
+                <IconButton
+                  id="detail.addPane"
+                  icon="plus"
+                  size={34}
+                  label={translateText('newPanel')}
+                  disabled={!c?.ready}
+                  darkSurface={darkSurface}
+                  onPress={() => setAddingPane(true)}
+                />
+              </>
             ) : undefined,
         },
       )}
@@ -1224,9 +1237,6 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                   anchorFromEvent(event),
                 );
             }}
-            onAdd={() => setAddingPane(true)}
-            addLabel={translateText('newPanel')}
-            addDisabled={!c?.ready}
             select={(block) => {
               const p = sameTab.find((v) => v.id === block);
               if (p) selectPane(p);

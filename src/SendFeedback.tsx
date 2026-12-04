@@ -27,31 +27,28 @@ export function LocalBubble({
   useI18n();
   const {palette} = useTheme();
   const menu = useMessageMenu(m.text || `[${t('photo')}]`);
+  const photos = m.images.flatMap((id) => {
+    const photo = phone.photo(mac, id);
+    return photo ? [{id, photo}] : [];
+  });
   return (
     <View style={styles.local}>
       <UserBubble menu={menu} position={position} enter>
-        {m.images.length > 0 && (
+        {photos.length > 0 && (
           <View style={styles.photos}>
-            {m.images.map((id) => {
-              const photo = phone.photo(mac, id);
-              return (
-                photo && (
-                  <Image
-                    key={id}
-                    accessibilityLabel={photo.name}
-                    style={styles.photo}
-                    source={{uri: 'data:' + photo.mime + ';base64,' + photo.base64}}
-                  />
-                )
-              );
-            })}
+            {photos.map(({id, photo}) => (
+              <Image
+                key={id}
+                accessibilityLabel={photo.name}
+                style={styles.photo}
+                source={{uri: 'data:' + photo.mime + ';base64,' + photo.base64}}
+              />
+            ))}
           </View>
         )}
         {!!m.text && <Text style={[s.text, {color: palette.chatUserInk}]}>{m.text}</Text>}
-        {m.images.length > 0 && (
-          <Text style={[styles.count, {color: palette.chatUserInk}]}>
-            {t(m.images.length === 1 ? 'oneImage' : 'imageCount', {count: m.images.length})}
-          </Text>
+        {!m.text && m.images.length > 0 && photos.length === 0 && (
+          <Text style={[s.text, {color: palette.chatUserInk}]}>[{t('photo')}]</Text>
         )}
       </UserBubble>
       {m.status === 'failed' ? (
@@ -164,7 +161,6 @@ const styles = StyleSheet.create({
   actions: {maxWidth: '84%', justifyContent: 'flex-end'},
   photos: {flexDirection: 'row', flexWrap: 'wrap', gap: 4},
   photo: {width: 48, height: 48, borderRadius: 8},
-  count: {fontSize: 11},
   meta: {fontSize: 12, maxWidth: '84%', textAlign: 'right'},
   thinking: {height: 32, flexDirection: 'row', alignItems: 'center', gap: 8},
   matrix: {width: matrixSize, height: matrixSize},

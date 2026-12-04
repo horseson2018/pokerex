@@ -74,6 +74,8 @@ test('open details, filter by window identity, replace within/across tabs and ho
     await act(async () => {
       screen.update(<DetailPage focused loc={loc} nav={nav} header={() => null} />);
     });
+    expect(byID(screen, 'chat.search')).toBeUndefined();
+    expect(byID(screen, 'pane.chip.add')).toBeUndefined();
     expect(phone.unread(mac, session, blocks[0])).toBe(false);
     expect(phone.unread(mac, session, blocks[1])).toBe(true);
     await press(button(screen, 'two，未读'));
@@ -92,15 +94,23 @@ test('open details, filter by window identity, replace within/across tabs and ho
       {page: 'detail', loc: expect.objectContaining({block: 'three'})},
       true,
     );
+    const renderHeader = (toggle, opts) => (
+      <>
+        {toggle}
+        {opts?.right}
+      </>
+    );
     await act(async () => {
       screen.update(
-        <DetailPage focused loc={{mac, session, block: 'three'}} nav={nav} header={() => null} />,
+        <DetailPage focused loc={{mac, session, block: 'three'}} nav={nav} header={renderHeader} />,
       );
     });
     expect(byID(screen, 'pane.chip.one')).toBeUndefined();
     expect(byID(screen, 'pane.chip.two')).toBeUndefined();
     expect(byID(screen, 'pane.chip.three').props.accessibilityState.selected).toBe(true);
-    expect(byID(screen, 'pane.chip.add').props.disabled).toBe(true);
+    expect(byID(screen, 'pane.chip.add')).toBeUndefined();
+    expect(byID(screen, 'chat.search')).toBeDefined();
+    expect(byID(screen, 'detail.addPane').props.disabled).toBe(true);
     await act(async () => phone.set(key(mac, 'triage', session), {muted: true}));
     expect(phone.unread(mac, session, blocks[1])).toBe(false);
 
@@ -120,12 +130,12 @@ test('open details, filter by window identity, replace within/across tabs and ho
     phone.connections.set(mac, {ready: true, lease: 'l', handle: 'h'});
     await act(async () => {
       screen.update(
-        <DetailPage focused loc={{mac, session, block: 'three'}} nav={nav} header={() => null} />,
+        <DetailPage focused loc={{mac, session, block: 'three'}} nav={nav} header={renderHeader} />,
       );
     });
     expect(byID(screen, 'pane.chip.one')).toBeUndefined();
     expect(byID(screen, 'pane.chip.two')).toBeUndefined();
-    const add = byID(screen, 'pane.chip.add');
+    const add = byID(screen, 'detail.addPane');
     expect(add.props.disabled).toBe(false);
     await press(add);
     const name = screen.root
@@ -175,8 +185,22 @@ test('terminal auto mode claims the first layout and releases across view switch
   let screen;
   try {
     await act(async () => {
-      screen = create(<DetailPage focused loc={loc} nav={jest.fn()} header={(toggle) => toggle} />);
+      screen = create(
+        <DetailPage
+          focused
+          loc={loc}
+          nav={jest.fn()}
+          header={(toggle, opts) => (
+            <>
+              {toggle}
+              {opts?.right}
+            </>
+          )}
+        />,
+      );
     });
+    expect(byID(screen, 'chat.search')).toBeDefined();
+    expect(byID(screen, 'detail.addPane')).toBeDefined();
     const grid = screen.root.findByType('FerryGrid');
     expect(grid.props.widthMode).toBe('auto');
     const layout = (rows) =>
@@ -193,6 +217,8 @@ test('terminal auto mode claims the first layout and releases across view switch
     await layout(49);
     expect(rpc).not.toHaveBeenCalled();
     await press(byID(screen, 'tab.终端'));
+    expect(byID(screen, 'chat.search')).toBeUndefined();
+    expect(byID(screen, 'detail.addPane')).toBeDefined();
     expect(texts(screen)).toContain('自动 · 随屏');
     expectViewport(1, {columns: 53, rows: 49, take: true});
 

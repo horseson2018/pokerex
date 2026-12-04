@@ -1,6 +1,6 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
-import {Animated, Linking, StyleSheet, Text} from 'react-native';
+import {Animated, Image, Linking, StyleSheet, Text} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {contextMenu} from '../src/ContextMenu';
 import {ChatBubble, ChatReduceMotion} from '../src/ChatBubble';
@@ -8,6 +8,7 @@ import {replyIdentities, StreamReply, Timeline} from '../src/Conversation';
 import {syncLanguage} from '../src/i18n';
 import {useReduceMotion} from '../src/NavStack';
 import {LocalBubble, ThinkingIndicator} from '../src/SendFeedback';
+import {phone} from '../src/store';
 import {SymbolIcon} from '../src/ui';
 import * as theme from '../src/theme';
 
@@ -473,4 +474,68 @@ test('an optimistic message rises once and stops its native motion on unmount', 
   expect(timing.mock.calls[0][1]).toMatchObject({duration: 300, useNativeDriver: true});
   await act(async () => screen.unmount());
   expect(stop.mock.contexts).toContain(timing.mock.calls[0][0]);
+});
+
+test('LocalBubble with images renders thumbnails without image count captions in zh and en', async () => {
+  const photos = {
+    p1: {localId: 'p1', name: 'one.png', mime: 'image/png', base64: 'AAA'},
+    p2: {localId: 'p2', name: 'two.jpg', mime: 'image/jpeg', base64: 'BBB'},
+  };
+  jest.spyOn(phone, 'photo').mockImplementation((_mac, id) => photos[id]);
+  const render = (message) => (
+    <LocalBubble
+      mac="bubble-tests"
+      message={{id: 'img-msg', status: 'sending', ...message}}
+      enabled
+      retry={noop}
+      restore={noop}
+    />
+  );
+  const bubbleTexts = (screen) =>
+    hostWithID(screen, 'chat.bubble.user')[0]
+      .findAllByType(Text)
+      .map((node) =>
+        Array.isArray(node.props.children)
+          ? node.props.children.join('')
+          : String(node.props.children),
+      );
+  let screen;
+  try {
+    for (const [lang, forbidden, fallback] of [
+      ['zh', ['1 张图片', '2 张图片'], '[图片]'],
+      ['en', ['1 image', '2 images'], '[Image]'],
+    ]) {
+      await act(async () => {
+        syncLanguage(lang);
+        screen = create(render({text: '', images: ['p1']}));
+      });
+      const singleImages = hostWithID(screen, 'chat.bubble.user')[0].findAllByType(Image);
+      expect(singleImages).toHaveLength(1);
+      expect(singleImages[0].props.accessibilityLabel).toBe('one.png');
+      expect(singleImages[0].props.source).toEqual({uri: 'data:image/png;base64,AAA'});
+      expect(bubbleTexts(screen)).toEqual([]);
+      for (const label of forbidden) expect(bubbleTexts(screen)).not.toContain(label);
+
+      await act(async () => screen.update(render({text: 'check these', images: ['p1', 'p2']})));
+      const multiImages = hostWithID(screen, 'chat.bubble.user')[0].findAllByType(Image);
+      expect(multiImages).toHaveLength(2);
+      expect(multiImages.map((img) => img.props.accessibilityLabel)).toEqual([
+        'one.png',
+        'two.jpg',
+      ]);
+      expect(bubbleTexts(screen)).toEqual(['check these']);
+      for (const label of forbidden) expect(bubbleTexts(screen)).not.toContain(label);
+
+      await act(async () => screen.update(render({text: '', images: ['missing']})));
+      expect(hostWithID(screen, 'chat.bubble.user')[0].findAllByType(Image)).toHaveLength(0);
+      expect(bubbleTexts(screen)).toEqual([fallback]);
+      for (const label of forbidden) expect(bubbleTexts(screen)).not.toContain(label);
+
+      await act(async () => screen.unmount());
+      screen = undefined;
+    }
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+    syncLanguage('system');
+  }
 });

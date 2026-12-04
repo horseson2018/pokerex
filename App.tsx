@@ -57,15 +57,17 @@ function Header({
     if (active) reportSurface(darkSurface ? entry.key : null);
   }, [active, darkSurface, entry.key, reportSurface]);
   const {route} = entry;
+  const detail = route.page === 'detail';
   return (
     <>
       <Animated.View
         style={[
           s.bar,
+          detail && {gap: 6},
           {backgroundColor: active ? surfaceColor : darkSurface ? palette.terminalBg : palette.bg},
         ]}
       >
-        <View style={[s.grow, {alignItems: 'flex-start'}]}>
+        <View style={[detail ? {flexShrink: 0} : s.grow, {alignItems: 'flex-start'}]}>
           {canGoBack && (
             <IconButton
               icon="chevron.left"
@@ -77,7 +79,17 @@ function Header({
           )}
         </View>
         {toggle}
-        <View style={[s.grow, {flexDirection: 'row', justifyContent: 'flex-end', gap: 8}]}>
+        <View
+          style={[
+            detail ? {flexShrink: 0, minWidth: 36} : s.grow,
+            {
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: detail ? 6 : 8,
+            },
+          ]}
+        >
           {right}
           {route.page === 'home' && (
             <>
@@ -101,15 +113,6 @@ function Header({
               label={t('addSession')}
               primary
               onPress={() => nav({page: 'create', mac: route.mac})}
-            />
-          )}
-          {route.page === 'detail' && (
-            <IconButton
-              icon="square.grid.2x2"
-              id="nav.panes"
-              label={t('panes')}
-              darkSurface={darkSurface}
-              onPress={() => nav({page: 'panes', mac: route.loc.mac, session: route.loc.session})}
             />
           )}
         </View>

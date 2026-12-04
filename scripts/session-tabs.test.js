@@ -301,7 +301,7 @@ test.each([
   });
 });
 
-test('sessions, tabs, and panes can be deleted with floating context menu confirmation', async () => {
+test('list pages omit edit buttons and delete via long-press context menu confirmation', async () => {
   const mac = 'deletion';
   const catalogKey = key(mac, 'catalog');
   await phone.set(catalogKey, {sessions, projects: []});
@@ -313,23 +313,24 @@ test('sessions, tabs, and panes can be deleted with floating context menu confir
   });
   const nav = jest.fn();
   let screen;
-  const control = (testID) =>
+  const control = (testID, event = 'onPress') =>
     screen.root
       .findAllByProps({testID})
-      .filter((n) => typeof n.props.onPress === 'function')
+      .filter((n) => typeof n.props[event] === 'function')
       .at(-1);
   const press = (testID) => act(async () => control(testID).props.onPress());
+  const longPress = (testID) => act(async () => control(testID, 'onLongPress').props.onLongPress());
   try {
     await act(async () => {
       screen = create(<Sessions mac={mac} nav={nav} />);
     });
+    expect(control('list.edit')).toBeUndefined();
     expect(control('session.delete.a')).toBeUndefined();
-    await press('list.edit');
     await press('session.tabs.a');
     await press('session.tab.a.x');
-    await press('session.pane.delete.a.three');
-    await press('session.tab.delete.a.y');
-    await press('session.delete.b');
+    await longPress('session.pane.a.three');
+    await longPress('session.tab.a.y');
+    await longPress('session.b');
     expect(operation).toHaveBeenNthCalledWith(1, mac, 'rexClosePane', {
       session: 'a',
       block: 'three',
@@ -345,10 +346,14 @@ test('sessions, tabs, and panes can be deleted with floating context menu confir
     await act(async () => {
       screen.update(<Panes mac={mac} session="a" nav={nav} />);
     });
-    await press('panes.edit');
-    await press('panes.deletePane.two');
-    await press('panes.deleteTab.x');
-    await press('panes.deleteSession');
+    expect(control('panes.edit')).toBeUndefined();
+    expect(control('panes.deleteSession')).toBeUndefined();
+    expect(control('panes.addPanel.x')).toBeDefined();
+    const paneRow = screen.root.findAllByType(Row).find((row) => row.props.title === 'two');
+    await act(async () => {
+      paneRow.props.long();
+    });
+    await longPress('pane.chip.x');
     expect(operation).toHaveBeenNthCalledWith(4, mac, 'rexClosePane', {
       session: 'a',
       block: 'two',
@@ -357,12 +362,8 @@ test('sessions, tabs, and panes can be deleted with floating context menu confir
       session: 'a',
       window: 'x',
     });
-    expect(operation).toHaveBeenNthCalledWith(6, mac, 'rexCloseSession', {
-      session: 'a',
-    });
-    expect(nav).toHaveBeenLastCalledWith({page: 'list', mac}, true);
-    expect(openMenu).toHaveBeenCalledTimes(6);
-    expect(refresh).toHaveBeenCalledTimes(6);
+    expect(openMenu).toHaveBeenCalledTimes(7);
+    expect(refresh).toHaveBeenCalledTimes(5);
   } finally {
     await act(async () => screen?.unmount());
     contextMenu.close();

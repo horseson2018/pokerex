@@ -36,6 +36,18 @@ test('identical text, new turns and steers claim each authoritative user item ex
   assert.deepEqual(reconcileMessages([a], [turn('other', user('a', 'canonical formatting'))]), []);
 });
 
+test('legacy echoes match multiline messages across LF and CRLF line endings', () => {
+  const local = message('op', 'first\r\n\r\nlast');
+  const photo = {...local, images: ['p'], uploaded: {p: 'file-id'}};
+  for (const newline of ['\n', '\r\n']) {
+    const body = ['first', '', 'last'].join(newline);
+    assert.deepEqual(reconcileMessages([local], [turn('t', user('server', body))]), []);
+    const caption = body + newline + '[图片] file-id.jpg';
+    assert.deepEqual(reconcileMessages([photo], [turn('t', user('server', caption))]), []);
+  }
+  assert.deepEqual(reconcileMessages([local], [turn('t', user('server', 'first\nlast'))]), [local]);
+});
+
 test('pure and mixed images reconcile against both managed markers and original PTY paths', () => {
   for (const text of ['', 'look', '[图片] 第一张截图', '[图片]', '/path/attachments/note']) {
     const m = {...message('op', text), images: ['photo'], uploaded: {photo: 'uploaded-id'}};

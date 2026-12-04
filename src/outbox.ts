@@ -23,11 +23,12 @@ export function sendBoundary(turns: Turn[]) {
 }
 
 function echoMatches(message: LocalMessage, text: string) {
-  const value = text.trim();
-  if (!message.images.length) return value === message.text.trim();
+  const value = text.replace(/\r\n/g, '\n').trim();
+  const submitted = message.text.replace(/\r\n/g, '\n').trim();
+  if (!message.images.length) return value === submitted;
   const ids = message.images.map((id) => message.uploaded[id]?.toLowerCase());
   if (ids.some((id) => !id)) return false;
-  const lines = value.split(/\r?\n/);
+  const lines = value.split('\n');
   const count = ids.length;
   function isPhoto(line: string | undefined, index: number) {
     if (!line) return false;
@@ -44,7 +45,7 @@ function echoMatches(message: LocalMessage, text: string) {
   return [0, lines.length - count].some((start) => {
     if (start < 0 || !ids.every((_, i) => isPhoto(lines[start + i], i))) return false;
     const rest = [...lines.slice(0, start), ...lines.slice(start + count)].join('\n').trim();
-    return rest === message.text.trim() || (!message.text && rest === '请查看以上图片');
+    return rest === submitted || (!message.text && rest === '请查看以上图片');
   });
 }
 

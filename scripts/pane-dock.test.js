@@ -2,6 +2,7 @@ import React from 'react';
 import {Linking, Text, TextInput} from 'react-native';
 import {act, create} from 'react-test-renderer';
 import Native from '../specs/NativeFerry';
+import {contextMenu} from '../src/ContextMenu';
 import {DetailPage} from '../src/Detail';
 import {syncLanguage} from '../src/i18n';
 import {formatFileSize, insertPathMention, PaneDock} from '../src/PaneDock';
@@ -400,14 +401,17 @@ test('mentioning a workbench file from DetailPage inserts @path into draft and s
           focused
           loc={{mac, session, block: pane.id}}
           nav={jest.fn()}
-          header={(_toggle, opts) => opts?.right ?? null}
+          header={(opts) => opts?.right ?? null}
         />,
       );
     });
-    const openWorkbench = screen.root.findAll(
-      (n) => n.props.accessibilityLabel === '工作坞' && typeof n.props.onPress === 'function',
-    )[0];
-    await press(openWorkbench);
+    const openMenu = jest.spyOn(contextMenu, 'open');
+    await press(byID(screen, 'detail.menu'));
+    const workbench = openMenu.mock.lastCall[0].items.find(
+      (item) => item.id === 'detail.workbench',
+    );
+    expect(workbench).toBeDefined();
+    await act(async () => workbench.onPress());
     await act(async () => {
       screen.root.findByType(Row).props.action();
     });

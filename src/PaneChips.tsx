@@ -1,5 +1,5 @@
 import {t, useI18n} from './i18n';
-import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {
   Animated,
   Easing,
@@ -16,23 +16,12 @@ import {awaitingApproval, isPaneRunning} from './pulse';
 import {darkPalette, haptic, useTheme} from './theme';
 import {phone} from './store';
 import {SymbolIcon} from './ui';
+import {AgentLogo, logoForAgent} from './AgentLogo';
 
 type Frame = {x: number; width: number};
 
-const INDICATOR_BASE_WIDTH = 84;
 const SLIDE_DURATION = 320;
 const SLIDE_EASING = Easing.bezier(0.32, 0.72, 0, 1);
-const STRETCH_PEAK = 1.1;
-const STRETCH_UP_DURATION = 110;
-const STRETCH_DOWN_DURATION = SLIDE_DURATION - STRETCH_UP_DURATION;
-
-function targetTranslateX(frame: Frame) {
-  return frame.x + frame.width / 2 - INDICATOR_BASE_WIDTH / 2;
-}
-
-function targetScaleX(frame: Frame) {
-  return frame.width / INDICATOR_BASE_WIDTH;
-}
 
 export function PaneChips({
   mac,
@@ -60,6 +49,8 @@ export function PaneChips({
   useI18n();
   const theme = useTheme();
   const palette = darkSurface ? darkPalette : theme.palette;
+  const selectedFill = palette.dark ? palette.fill : palette.primaryBg;
+  const selectedInk = palette.dark ? palette.ink : palette.primaryFg;
   const reduced = useReduceMotion();
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const viewport = useRef(0);
@@ -71,9 +62,7 @@ export function PaneChips({
   const [indicatorMounted, setIndicatorMounted] = useState(false);
 
   const tx = useRef(new Animated.Value(0)).current;
-  const sx = useRef(new Animated.Value(1)).current;
-  const stretchScale = useRef(new Animated.Value(1)).current;
-  const combinedScaleX = useMemo(() => Animated.multiply(sx, stretchScale), [sx, stretchScale]);
+  const indicatorWidth = useRef(new Animated.Value(0)).current;
 
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
   const hasPositionedRef = useRef(false);
@@ -84,9 +73,8 @@ export function PaneChips({
     animRef.current?.stop();
     animRef.current = null;
     tx.stopAnimation();
-    sx.stopAnimation();
-    stretchScale.stopAnimation();
-  }, [tx, sx, stretchScale]);
+    indicatorWidth.stopAnimation();
+  }, [tx, indicatorWidth]);
 
   useEffect(() => stopCapsuleAnimation, [stopCapsuleAnimation]);
 
@@ -162,8 +150,6 @@ export function PaneChips({
     const frame = framesRef.current[selected];
     if (!frame || frame.width <= 0) return;
 
-    const nextTx = targetTranslateX(frame);
-    const nextSx = targetScaleX(frame);
     const prevTarget = lastTargetRef.current;
     const selectionChanged = prevSelectedRef.current !== selected;
     const frameChanged =
@@ -174,9 +160,8 @@ export function PaneChips({
 
     if (!hasPositionedRef.current) {
       stopCapsuleAnimation();
-      tx.setValue(nextTx);
-      sx.setValue(nextSx);
-      stretchScale.setValue(1);
+      tx.setValue(frame.x);
+      indicatorWidth.setValue(frame.width);
       hasPositionedRef.current = true;
       prevSelectedRef.current = selected;
       lastTargetRef.current = {id: selected, x: frame.x, width: frame.width};
@@ -191,45 +176,30 @@ export function PaneChips({
     lastTargetRef.current = {id: selected, x: frame.x, width: frame.width};
 
     if (reduced || !selectionChanged) {
-      tx.setValue(nextTx);
-      sx.setValue(nextSx);
-      stretchScale.setValue(1);
+      tx.setValue(frame.x);
+      indicatorWidth.setValue(frame.width);
       return;
     }
 
     const anim = Animated.parallel([
       Animated.timing(tx, {
-        toValue: nextTx,
+        toValue: frame.x,
         duration: SLIDE_DURATION,
         easing: SLIDE_EASING,
-        useNativeDriver: true,
+        useNativeDriver: false,
       }),
-      Animated.timing(sx, {
-        toValue: nextSx,
+      Animated.timing(indicatorWidth, {
+        toValue: frame.width,
         duration: SLIDE_DURATION,
         easing: SLIDE_EASING,
-        useNativeDriver: true,
+        useNativeDriver: false,
       }),
-      Animated.sequence([
-        Animated.timing(stretchScale, {
-          toValue: STRETCH_PEAK,
-          duration: STRETCH_UP_DURATION,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(stretchScale, {
-          toValue: 1,
-          duration: STRETCH_DOWN_DURATION,
-          easing: SLIDE_EASING,
-          useNativeDriver: true,
-        }),
-      ]),
     ]);
     animRef.current = anim;
     anim.start(({finished}) => {
       if (finished && animRef.current === anim) animRef.current = null;
     });
-  }, [selected, reduced, layoutVersion, stopCapsuleAnimation, tx, sx, stretchScale]);
+  }, [selected, reduced, layoutVersion, stopCapsuleAnimation, tx, indicatorWidth]);
 
   const hasSelectedChoice = choices.some((c) => c.id === selected);
   const showIndicator = indicatorMounted && hasSelectedChoice;
@@ -266,14 +236,16 @@ export function PaneChips({
           style={[
             styles.indicator,
             {
-              backgroundColor: palette.primaryBg,
-              transform: [{translateX: tx}, {scaleX: combinedScaleX}],
+              backgroundColor: selectedFill,
+              width: indicatorWidth,
+              transform: [{translateX: tx}],
             },
           ]}
         />
       )}
       {choices.map(({id, label, panes}) => {
         const active = selected === id;
+        const agent = panes.length === 1 ? logoForAgent(panes[0].agent) : undefined;
         const pending = panes.some(awaitingApproval);
         const status = pending
           ? t('awaitingApproval')
@@ -281,7 +253,7 @@ export function PaneChips({
           ? t('running')
           : '';
         const unread = panes.some((p) => phone.unread(mac, session, p));
-        const fg = active ? palette.primaryFg : palette.ink;
+        const fg = active ? selectedInk : palette.ink;
         return (
           <Pressable
             key={id}
@@ -298,9 +270,8 @@ export function PaneChips({
               if (prev && Math.abs(prev.x - x) < 0.5 && Math.abs(prev.width - width) < 0.5) return;
               framesRef.current[id] = {x, width};
               if (id === selected && !hasPositionedRef.current) {
-                tx.setValue(targetTranslateX({x, width}));
-                sx.setValue(targetScaleX({x, width}));
-                stretchScale.setValue(1);
+                tx.setValue(x);
+                indicatorWidth.setValue(width);
                 hasPositionedRef.current = true;
                 prevSelectedRef.current = id;
                 lastTargetRef.current = {id, x, width};
@@ -332,7 +303,7 @@ export function PaneChips({
                   backgroundColor: active
                     ? showIndicator
                       ? 'transparent'
-                      : palette.primaryBg
+                      : selectedFill
                     : palette.fillSoft,
                 },
               ]}
@@ -342,6 +313,7 @@ export function PaneChips({
                   style={[styles.dot, {backgroundColor: pending ? palette.warn : palette.live}]}
                 />
               )}
+              {agent && <AgentLogo agent={agent} size={16} />}
               <Text
                 numberOfLines={1}
                 style={[styles.label, {color: fg, fontWeight: active ? '600' : '500'}]}
@@ -384,10 +356,9 @@ const styles = StyleSheet.create({
   indicator: {
     position: 'absolute',
     left: 0,
-    top: 2,
-    width: INDICATOR_BASE_WIDTH,
-    height: 30,
-    borderRadius: 15,
+    top: 3,
+    height: 28,
+    borderRadius: 14,
   },
   target: {minHeight: 34, justifyContent: 'center'},
   addTarget: {minWidth: 34, alignItems: 'center'},

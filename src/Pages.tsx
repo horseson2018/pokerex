@@ -30,8 +30,9 @@ import {
   type ContextMenuAnchor,
   type ContextMenuItem,
 } from './ContextMenu';
-import {useReduceMotion} from './NavStack';
+import {useReduceMotion, type SlideFrom} from './NavStack';
 import {PaneChips} from './PaneChips';
+import {agentLabel, antigravityLabel, paneRowIcon} from './AgentLogo';
 import {awaitingApproval, panesByTab, relativeTime, isPaneRunning} from './pulse';
 import Native from '../specs/NativeFerry';
 import {phone, usePhone} from './store';
@@ -75,7 +76,7 @@ export type Route =
   | {page: 'panes'; mac: string; session: string; windowID?: string; query?: string}
   | {page: 'detail'; loc: Location}
   | {page: 'notice'; mac: string; event: string};
-export type Nav = (r: Route, replace?: boolean) => void;
+export type Nav = (r: Route, replace?: boolean, slideFrom?: SlideFrom) => void;
 export function openPane(
   nav: Nav,
   mac: string,
@@ -83,6 +84,7 @@ export function openPane(
   p: Pick<Pane, 'id'> & Partial<Pick<Pane, 'stamp' | 'run' | 'thread'>>,
   request?: string,
   replace = false,
+  slideFrom?: SlideFrom,
 ) {
   const loc: Location = {
     mac,
@@ -94,7 +96,8 @@ export function openPane(
     request,
   };
   phone.remember(loc).catch((e) => phone.report(e));
-  nav({page: 'detail', loc}, replace);
+  if (slideFrom) nav({page: 'detail', loc}, replace, slideFrom);
+  else nav({page: 'detail', loc}, replace);
 }
 function openSession(nav: Nav, mac: string, w: Session, query = '') {
   nav({page: 'panes', mac, session: w.id, query});
@@ -337,6 +340,33 @@ export function confirmDeletePane(
   });
 }
 
+type LayoutName = {kind: 'tab' | 'panel'; id: string; name: string};
+
+function openLayoutMenu(
+  name: string,
+  anchor: ContextMenuAnchor | undefined,
+  rename: () => void,
+  remove: () => void,
+) {
+  haptic('medium');
+  contextMenu.open({
+    title: name,
+    anchor,
+    dismissBeforeAction: true,
+    items: [
+      {id: 'rename', label: t('rename'), icon: 'pencil', onPress: rename},
+      {
+        id: 'delete',
+        label: t('delete'),
+        icon: 'trash',
+        destructive: true,
+        keepOpen: true,
+        onPress: remove,
+      },
+    ],
+  });
+}
+
 const styles = StyleSheet.create({
   group: {gap: 6},
   sessionHeader: {flexDirection: 'row'},
@@ -359,15 +389,6 @@ const styles = StyleSheet.create({
   status: {flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1},
   dot: {width: 7, height: 7, borderRadius: 4},
 });
-
-function Title({children}: {children: string}) {
-  const {palette} = useTheme();
-  return (
-    <Text accessibilityRole="header" style={[s.heading, {color: palette.ink}]}>
-      {children}
-    </Text>
-  );
-}
 
 function GroupedSection({
   title,
@@ -476,7 +497,6 @@ export function Home({nav}: {nav: Nav}) {
     .slice(0, 12);
   return (
     <ScrollView keyboardDismissMode="interactive" contentContainerStyle={s.body}>
-      <Title>Pokerex</Title>
       {!devices.length ? (
         <PairCard
           icon="laptopcomputer.and.iphone"
@@ -657,7 +677,6 @@ export function Pair({nav, invite}: {nav: Nav; invite?: string}) {
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={s.body}
     >
-      <Title>{t('pairMac')}</Title>
       {!!status && !code && (
         <Text
           accessibilityLiveRegion="polite"
@@ -782,30 +801,37 @@ function SessionTab({
   const multiple = panes.length > 1;
   const expandedKey = key(mac, 'tabPanesExpanded', session, first.window);
   const expanded = multiple && phone.get(expandedKey, false);
-  const deleteTab = (event?: GestureResponderEvent) => {
-    haptic('medium');
-    confirmDeleteTab(
-      mac,
-      session,
-      first.window,
+  const [editing, setEditing] = useState<LayoutName>();
+  function tabMenu(event: GestureResponderEvent) {
+    const anchor = anchorFromEvent(event);
+    openLayoutMenu(
       tabName,
-      panes.length,
-      undefined,
-      anchorFromEvent(event),
-      reduced,
+      anchor,
+      () => setEditing({kind: 'tab', id: first.window, name: tabName}),
+      () =>
+        confirmDeleteTab(
+          mac,
+          session,
+          first.window,
+          tabName,
+          panes.length,
+          undefined,
+          anchor,
+          reduced,
+        ),
     );
-  };
+  }
   return (
     <>
       <Row
         grouped
         id={'session.tab.' + session + '.' + first.window}
-        icon="macwindow"
+        icon={multiple ? 'macwindow' : paneRowIcon(first.agent)}
         title={tabName}
-        tag={t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length})}
+        accessibilityValue={t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length})}
         expanded={multiple ? expanded : undefined}
         action={() => (multiple ? toggleDisclosure(expandedKey) : selectPane(first))}
-        long={(e) => deleteTab(e)}
+        long={tabMenu}
       />
       {expanded && (
         <View style={styles.tabPanes}>
@@ -814,17 +840,30 @@ function SessionTab({
               grouped
               key={p.id}
               id={'session.pane.' + session + '.' + p.id}
-              icon={p.agent ? 'sparkles' : 'terminal'}
+              icon={paneRowIcon(p.agent)}
               title={p.name}
-              tag={p.agent}
+              accessibilityValue={agentLabel(p.agent)}
               action={() => selectPane(p)}
               long={(e) => {
-                haptic('medium');
-                confirmDeletePane(mac, session, p, undefined, anchorFromEvent(e), reduced);
+                const anchor = anchorFromEvent(e);
+                openLayoutMenu(
+                  p.name,
+                  anchor,
+                  () => setEditing({kind: 'panel', id: p.id, name: p.name}),
+                  () => confirmDeletePane(mac, session, p, undefined, anchor, reduced),
+                );
               }}
             />
           ))}
         </View>
+      )}
+      {editing && (
+        <LayoutRenameSheet
+          mac={mac}
+          session={session}
+          target={editing}
+          close={() => setEditing(undefined)}
+        />
       )}
     </>
   );
@@ -994,7 +1033,7 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
       (filter !== '待处理' || urgent(w)) &&
       (match(w.name) ||
         w.blocks.some((p) =>
-          match((p.tab || '') + ' ' + (p.project || '') + ' ' + p.name + ' ' + (p.agent ?? '')),
+          match([p.tab, p.project, p.name, agentLabel(p.agent), p.agent].join(' ')),
         )),
   );
   async function watch(w: Session) {
@@ -1069,7 +1108,9 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
             time={relativeTime(Math.max(0, ...w.blocks.map((p) => p.updatedAt ?? 0)))}
             unread={w.blocks.some((p) => phone.unread(mac, w.id, p))}
             sub={[
-              [...new Set(w.blocks.map((p) => p.agent || t('terminal')))].join(t('separatorList')),
+              [...new Set(w.blocks.map((p) => agentLabel(p.agent) || t('terminal')))].join(
+                t('separatorList'),
+              ),
               tabCount > 1 ? t('tabCount', {count: tabCount}) : '',
               t(w.blocks.length === 1 ? 'onePane' : 'paneCount', {count: w.blocks.length}),
               triageLabel(metadata(mac, w.id), activity(w)),
@@ -1111,7 +1152,6 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
         contentContainerStyle={s.body}
       >
         <View style={styles.group}>
-          <Title>{t('sessions')}</Title>
           <View style={styles.toolbar}>
             <View style={styles.status}>
               <View
@@ -1208,7 +1248,10 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
       {editing && (
         <RenameSheet
           mac={mac}
-          session={editing}
+          title={t('renameSession')}
+          label={t('newSessionName')}
+          initialName={editing.name}
+          rename={(name) => phone.operation(mac, 'rename', {session: editing.id, name})}
           close={() => setEditing((current) => (current === editing ? undefined : current))}
         />
       )}
@@ -1216,26 +1259,74 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
   );
 }
 
-function RenameSheet({mac, session, close}: {mac: string; session: Session; close: () => void}) {
-  const [name, setName] = useState(session.name);
+function LayoutRenameSheet({
+  mac,
+  session,
+  target,
+  close,
+}: {
+  mac: string;
+  session: string;
+  target: LayoutName;
+  close: () => void;
+}) {
+  const tab = target.kind === 'tab';
+  return (
+    <RenameSheet
+      mac={mac}
+      title={t(tab ? 'renameTab' : 'renamePanel')}
+      label={t(tab ? 'tabName' : 'panelName')}
+      initialName={target.name}
+      rename={(name) =>
+        phone.operation(mac, tab ? 'rexRenameWindow' : 'rexRenamePane', {
+          session,
+          [tab ? 'window' : 'block']: target.id,
+          name,
+        })
+      }
+      close={close}
+    />
+  );
+}
+
+function RenameSheet({
+  mac,
+  title,
+  label,
+  initialName,
+  rename,
+  close,
+}: {
+  mac: string;
+  title: string;
+  label: string;
+  initialName: string;
+  rename: (name: string) => Promise<unknown>;
+  close: () => void;
+}) {
+  const [name, setName] = useState(initialName);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const submitting = useRef(false);
   async function save() {
-    if (saving || !name.trim()) return;
+    const labelText = name.trim();
+    if (submitting.current || !labelText) return;
+    submitting.current = true;
     setSaving(true);
     setError('');
     try {
-      await phone.operation(mac, 'rename', {session: session.id, name: name.trim()});
+      await rename(labelText);
       close();
-      await phone.refresh(mac);
+      await phone.refresh(mac).catch((e) => phone.report(e));
     } catch (e) {
       setError(err(e));
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   }
   return (
-    <Sheet title={t('renameSession')} onClose={close} height="70%">
+    <Sheet title={title} onClose={close} height="70%">
       <ScrollView
         automaticallyAdjustKeyboardInsets
         keyboardDismissMode="interactive"
@@ -1243,16 +1334,23 @@ function RenameSheet({mac, session, close}: {mac: string; session: Session; clos
         contentContainerStyle={s.body}
       >
         <Field
+          testID="rename.name"
           value={name}
           onChangeText={setName}
-          accessibilityLabel={t('newSessionName')}
-          placeholder={t('sessionName')}
+          accessibilityLabel={label}
+          placeholder={label}
           editable={!saving}
           returnKeyType="done"
           onSubmitEditing={save}
         />
         {!!error && <Text style={s.error}>{localizeError(error)}</Text>}
-        <Button primary label={t('saveName')} disabled={saving || !name.trim()} onPress={save} />
+        <Button
+          primary
+          id="rename.save"
+          label={t('saveName')}
+          disabled={saving || !name.trim()}
+          onPress={save}
+        />
       </ScrollView>
     </Sheet>
   );
@@ -1292,7 +1390,6 @@ export function Create({mac, nav}: {mac: string; nav: Nav}) {
       contentContainerStyle={s.body}
       keyboardShouldPersistTaps="handled"
     >
-      <Title>{t('newSession')}</Title>
       <Field
         testID="create.name"
         placeholder={t('sessionName')}
@@ -1330,7 +1427,7 @@ type CreationResult = {window_id?: string; block_ids: string[]; labelError?: str
 const startupPrograms = ['shell', 'codex', 'claude', 'agy'] as const;
 const splitDirections = ['right', 'below'] as const;
 const splitLabels = {right: 'splitRight', below: 'splitBelow'} as const;
-const programLabels = {codex: 'Codex', claude: 'Claude Code', agy: 'agy'};
+const programLabels = {codex: 'Codex', claude: 'Claude Code', agy: antigravityLabel};
 type StartupProgram = (typeof startupPrograms)[number];
 type SplitDirection = (typeof splitDirections)[number];
 type PaneCreationFields = {
@@ -1461,6 +1558,7 @@ export function Panes({
   const blocks = w?.blocks ?? [];
   const [filter, setFilter] = useState(windowID);
   const [creation, setCreation] = useState<PaneCreation>();
+  const [editing, setEditing] = useState<LayoutName>();
   useEffect(() => setFilter(windowID), [windowID, session, mac]);
   const tabs = panesByTab(blocks);
   const selected = filter === windowID || tabs.some(([id]) => id === filter) ? filter : undefined;
@@ -1512,23 +1610,20 @@ export function Panes({
   return (
     <>
       <ScrollView keyboardDismissMode="interactive" contentContainerStyle={s.body}>
-        <View style={styles.group}>
-          <Title>{w?.name || t('paneClosed')}</Title>
-          {w && (
-            <Text style={[s.muted, {color: palette.secondary}]}>
-              {selected !== undefined && !panes.length
-                ? t('noPanesInTab')
-                : [
-                    tabs.length > 1 && selected === undefined
-                      ? t('tabCount', {count: tabs.length})
-                      : '',
-                    t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length}),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-            </Text>
-          )}
-        </View>
+        {w && (
+          <Text style={[s.muted, {color: palette.secondary}]}>
+            {selected !== undefined && !panes.length
+              ? t('noPanesInTab')
+              : [
+                  tabs.length > 1 && selected === undefined
+                    ? t('tabCount', {count: tabs.length})
+                    : '',
+                  t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length}),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+          </Text>
+        )}
         {w && (
           <PaneChips
             mac={mac}
@@ -1540,22 +1635,30 @@ export function Panes({
             }}
             onLongPress={(id, event) => {
               const group = tabs.find(([wid]) => wid === id)?.[1];
-              if (group)
-                confirmDeleteTab(
-                  mac,
-                  session,
-                  id,
-                  group[0].tab || t('tab'),
-                  group.length,
-                  () => {
-                    if (filter === id) {
-                      animateListLayout(reduced);
-                      setFilter(undefined);
-                    }
-                  },
-                  anchorFromEvent(event),
-                  reduced,
-                );
+              if (!group) return;
+              const name = group[0].tab || t('tab');
+              const anchor = anchorFromEvent(event);
+              openLayoutMenu(
+                name,
+                anchor,
+                () => setEditing({kind: 'tab', id, name}),
+                () =>
+                  confirmDeleteTab(
+                    mac,
+                    session,
+                    id,
+                    name,
+                    group.length,
+                    () => {
+                      if (filter === id) {
+                        animateListLayout(reduced);
+                        setFilter(undefined);
+                      }
+                    },
+                    anchor,
+                    reduced,
+                  ),
+              );
             }}
             onAdd={() => setCreation({kind: 'window'})}
             addLabel={t('newWindow')}
@@ -1568,19 +1671,19 @@ export function Panes({
         )}
         {w && !blocks.length && <View style={s.row}>{addPanel(selected ?? 'empty')}</View>}
         {panesByTab(panes).map(([id, tabPanes]) => {
-          const anchor = tabPanes.find((p) => p.local !== false)?.id;
+          const splitAnchor = tabPanes.find((p) => p.local !== false)?.id;
           const tabName = tabPanes[0].tab || t('tab');
           return (
             <GroupedSection
               key={id}
               title={tabName}
-              action={addPanel(id, anchor, !online || !anchor)}
+              action={addPanel(id, splitAnchor, !online || !splitAnchor)}
             >
               {tabPanes.map((p) => (
                 <Row
                   grouped
-                  icon={p.agent ? 'sparkles' : 'terminal'}
-                  tag={p.agent || t('terminal')}
+                  icon={paneRowIcon(p.agent)}
+                  accessibilityValue={agentLabel(p.agent) || t('terminal')}
                   badge={awaitingApproval(p) ? t('awaitingApproval') : undefined}
                   dot={online && !awaitingApproval(p) && isPaneRunning(p)}
                   unread={phone.unread(mac, session, p)}
@@ -1588,25 +1691,13 @@ export function Panes({
                   title={p.name}
                   action={() => openPane(nav, mac, session, p)}
                   long={(event) => {
-                    if (!w) return;
-                    const menuAnchor = anchorFromEvent(event);
-                    haptic('medium');
-                    contextMenu.open({
-                      title: p.name,
-                      anchor: menuAnchor,
-                      items: [
-                        ...triageActions(mac, w, p, menuAnchor),
-                        {
-                          id: 'delete',
-                          label: t('deletePane'),
-                          icon: 'trash',
-                          destructive: true,
-                          keepOpen: true,
-                          onPress: () =>
-                            confirmDeletePane(mac, session, p, undefined, menuAnchor, reduced),
-                        },
-                      ],
-                    });
+                    const anchor = anchorFromEvent(event);
+                    openLayoutMenu(
+                      p.name,
+                      anchor,
+                      () => setEditing({kind: 'panel', id: p.id, name: p.name}),
+                      () => confirmDeletePane(mac, session, p, undefined, anchor, reduced),
+                    );
                   }}
                 />
               ))}
@@ -1620,6 +1711,14 @@ export function Panes({
           online={online}
           close={() => setCreation(undefined)}
           createPane={createPane}
+        />
+      )}
+      {editing && (
+        <LayoutRenameSheet
+          mac={mac}
+          session={session}
+          target={editing}
+          close={() => setEditing(undefined)}
         />
       )}
     </>

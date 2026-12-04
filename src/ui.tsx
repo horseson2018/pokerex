@@ -91,7 +91,6 @@ export const s = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  heading: {fontSize: 34, fontWeight: '700', color: adaptive('ink'), letterSpacing: -1},
   section: {fontWeight: '600', fontSize: 18, color: adaptive('ink')},
   label: {fontWeight: '600', fontSize: 16, color: adaptive('ink')},
   text: {fontSize: 16, color: adaptive('ink'), lineHeight: 23},
@@ -189,7 +188,13 @@ export function IconButton({
   id,
   size = 36,
   darkSurface,
-}: ButtonProps & {icon: string; badge?: boolean; size?: number; darkSurface?: boolean}) {
+}: Omit<ButtonProps, 'onPress'> & {
+  icon: string;
+  onPress: (event: GestureResponderEvent) => void;
+  badge?: boolean;
+  size?: number;
+  darkSurface?: boolean;
+}) {
   const {palette} = useTheme();
   const {backgroundColor, color} = buttonColors(palette, primary, danger, darkSurface);
   return (
@@ -200,9 +205,9 @@ export function IconButton({
       accessibilityState={{disabled: !!disabled}}
       disabled={disabled}
       hitSlop={Math.max(0, (44 - size) / 2)}
-      onPress={() => {
+      onPress={(event) => {
         haptic('light');
-        onPress();
+        onPress(event);
       }}
       style={({pressed}) => ({
         width: size,
@@ -568,7 +573,7 @@ export function Row({
   warn = false,
   grouped,
   icon,
-  tag,
+  accessibilityValue,
   badge,
   dot,
   expanded,
@@ -584,8 +589,8 @@ export function Row({
   id?: string;
   warn?: boolean;
   grouped?: boolean;
-  icon?: string;
-  tag?: string;
+  icon?: string | React.ReactElement;
+  accessibilityValue?: string;
   badge?: string;
   dot?: boolean;
   expanded?: boolean;
@@ -598,9 +603,9 @@ export function Row({
     <Pressable
       accessibilityRole="button"
       accessibilityState={expanded === undefined ? undefined : {expanded}}
+      accessibilityValue={accessibilityValue ? {text: accessibilityValue} : undefined}
       accessibilityLabel={[
         title,
-        tag,
         preview,
         time,
         sub,
@@ -628,30 +633,13 @@ export function Row({
     >
       {!!icon && (
         <View style={[styles.rowIcon, {backgroundColor: palette.fillSoft}]}>
-          <SymbolIcon name={icon} color={palette.ink} />
+          {typeof icon === 'string' ? <SymbolIcon name={icon} color={palette.ink} /> : icon}
         </View>
       )}
       <View style={[s.grow, styles.rowBody]}>
-        <View style={styles.titleLine}>
-          <Text
-            numberOfLines={1}
-            ellipsizeMode="tail"
-            style={[s.label, {color: palette.ink, flexShrink: 1}]}
-          >
-            {title}
-          </Text>
-          {!!tag && (
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.pill,
-                {color: palette.secondary, backgroundColor: palette.fill, flexShrink: 0},
-              ]}
-            >
-              {tag}
-            </Text>
-          )}
-        </View>
+        <Text numberOfLines={1} ellipsizeMode="tail" style={[s.label, {color: palette.ink}]}>
+          {title}
+        </Text>
         {!!preview && (
           <Text numberOfLines={1} style={[s.muted, {color: palette.secondary}]}>
             {preview}
@@ -956,8 +944,15 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   rowBody: {minWidth: 0},
-  rowIcon: {width: 32, height: 32, borderRadius: 8, justifyContent: 'center', alignItems: 'center'},
-  titleLine: {flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0},
+  rowIcon: {
+    minWidth: 32,
+    height: 32,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    flexShrink: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   pill: {
     fontSize: 12,
     fontWeight: '600',

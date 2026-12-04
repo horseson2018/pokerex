@@ -215,7 +215,6 @@ test('language selection updates mounted pages, diagnostics history, relative ti
     const english = visible(screen).replaceAll('中文', '');
     for (const text of [
       'My Macs',
-      'Sessions',
       'Search sessions, tabs, or panes',
       '1 pane',
       'New Window',

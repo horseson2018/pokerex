@@ -1,7 +1,7 @@
 import {localizeError, t, useI18n} from './i18n';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Animated, Easing, Image, StyleSheet, Text, View} from 'react-native';
-import {UserBubble, type BubblePosition} from './ChatBubble';
+import {UserBubble, UserBubbleContent, type BubblePosition} from './ChatBubble';
 import type {LocalMessage} from './outbox';
 import {useMessageMenu} from './MessageMenu';
 import {useReduceMotion} from './NavStack';
@@ -26,7 +26,7 @@ export function LocalBubble({
 }) {
   useI18n();
   const {palette} = useTheme();
-  const menu = useMessageMenu(m.text || `[${t('photo')}]`);
+  const menu = useMessageMenu(m.text || `[${t('photo')}]`, 'right');
   const photos = m.images.flatMap((id) => {
     const photo = phone.photo(mac, id);
     return photo ? [{id, photo}] : [];
@@ -47,7 +47,7 @@ export function LocalBubble({
       )}
       {(!!m.text || (m.images.length > 0 && photos.length === 0)) && (
         <UserBubble menu={menu} position={position} enter>
-          {!!m.text && <Text style={[s.text, {color: palette.chatUserInk}]}>{m.text}</Text>}
+          {!!m.text && <UserBubbleContent text={m.text} />}
           {!m.text && m.images.length > 0 && photos.length === 0 && (
             <Text style={[s.text, {color: palette.chatUserInk}]}>[{t('photo')}]</Text>
           )}

@@ -64,10 +64,11 @@ for start, end in [(left, right), (right, left)]:
         assert line['x'] < origin - 32, line
         assert line['x'] + line['width'] <= view['x'] + view['width'] + 1, line
 
-status = find_id('pane.switcher')['frame']
-assert status['height'] >= 34, status
-tap_top(status)
-time.sleep(0.4)  # Complete the native sheet presentation.
+assert not any(n.get('AXUniqueId') == 'pane.switcher' for n in nodes())
+ax('tap', '--id', 'detail.menu')
+time.sleep(0.4)
+ax('tap', '--id', 'contextMenu.item.detail.panes')
+time.sleep(0.4)
 assert any(n.get('AXLabel') == '切换窗格' for n in nodes())
 ax('tap', '--label', '关闭')
 time.sleep(0.4)
@@ -76,8 +77,8 @@ frame = chip['frame']
 assert frame['height'] >= 34, frame
 tap_top(frame)
 name = chip['AXLabel'].split('，')[0]
-assert find_id('pane.switcher')['AXLabel'].startswith(name), name
+assert any(n.get('AXUniqueId') == 'nav.title' and n.get('AXLabel') == name for n in nodes()), name
 print(json.dumps(dict(codeStartX=origin, codeEndX=line['x'], lineEnd=line['x'] + line['width'],
-                      viewportEnd=view['x'] + view['width'], statusHeight=status['height'],
+                      viewportEnd=view['x'] + view['width'],
                       chipHeight=frame['height'], switchedTo=name), ensure_ascii=False))
 

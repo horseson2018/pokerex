@@ -1,7 +1,8 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
-import {Text, TextInput, ScrollView} from 'react-native';
-import {contextMenu} from '../src/ContextMenu';
+import {AccessibilityInfo, Alert, Modal, Text, TextInput, ScrollView} from 'react-native';
+import {SafeAreaProvider} from 'react-native-safe-area-context';
+import {ContextMenuHost, contextMenu} from '../src/ContextMenu';
 import Native from '../specs/NativeFerry';
 import {DetailPage} from '../src/Detail';
 import {Panes} from '../src/Pages';
@@ -10,6 +11,7 @@ import {phone} from '../src/store';
 import {key, targetID, targetOf} from '../src/types';
 import {Timeline} from '../src/Conversation';
 import {LocalBubble, ThinkingIndicator} from '../src/SendFeedback';
+import {syncLanguage, t} from '../src/i18n';
 
 jest.mock('../specs/FerryGridNativeComponent', () => 'FerryGrid');
 jest.mock('../specs/NativeFerry', () => ({
@@ -53,6 +55,53 @@ const press = async (node) =>
     node.props.onPress();
   });
 const texts = (screen) => screen.root.findAllByType(Text).map((n) => n.props.children);
+beforeEach(() => syncLanguage('zh'));
+
+async function detailMenu(screen) {
+  expect(byID(screen, 'chat.search')).toBeUndefined();
+  expect(byID(screen, 'detail.addPane')).toBeUndefined();
+  await act(async () =>
+    byID(screen, 'detail.menu').props.onPress({nativeEvent: {pageX: 360, pageY: 80}}),
+  );
+  expect(contextMenu.current.anchor).toEqual({x: 360, y: 80, align: 'right'});
+  return contextMenu.current.items;
+}
+
+async function selectMenuItem(screen, id) {
+  await press(byID(screen, 'contextMenu.item.' + id));
+  await act(async () =>
+    screen.root
+      .findAllByType(Modal)
+      .find((modal) => modal.props.onDismiss)
+      .props.onDismiss(),
+  );
+}
+
+test('tapping outside a menu preserves the transparent modal presentation during dismissal', async () => {
+  AccessibilityInfo.isReduceMotionEnabled.mockResolvedValueOnce(true);
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(
+        <SafeAreaProvider
+          initialMetrics={{
+            frame: {x: 0, y: 0, width: 390, height: 844},
+            insets: {top: 47, right: 0, bottom: 34, left: 0},
+          }}
+        >
+          <ContextMenuHost />
+        </SafeAreaProvider>,
+      );
+    });
+    await act(async () => contextMenu.open({items: [{id: 'rename', label: 'Rename'}]}));
+    expect(screen.root.findByType(Modal).props).toMatchObject({visible: true, transparent: true});
+    await press(byID(screen, 'contextMenu.backdrop'));
+    expect(screen.root.findByType(Modal).props).toMatchObject({visible: false, transparent: true});
+  } finally {
+    await act(async () => contextMenu.close());
+    if (screen) await act(async () => screen.unmount());
+  }
+});
 
 test('open details, filter by window identity, replace within/across tabs and honor muted read markers', async () => {
   const mac = 'nav',
@@ -62,8 +111,18 @@ test('open details, filter by window identity, replace within/across tabs and ho
     sessions: [{id: session, name: 'Session', blocks}],
     projects: [],
   });
-  const nav = jest.fn(),
-    loc = {mac, session, block: 'one'};
+  const nav = jest.fn();
+  const detail = (block) => (
+    <SafeAreaProvider
+      initialMetrics={{
+        frame: {x: 0, y: 0, width: 390, height: 844},
+        insets: {top: 47, right: 0, bottom: 34, left: 0},
+      }}
+    >
+      <DetailPage focused loc={{mac, session, block}} nav={nav} header={(opts) => opts?.right} />
+      <ContextMenuHost />
+    </SafeAreaProvider>
+  );
   let screen;
   try {
     await act(async () => {
@@ -72,7 +131,7 @@ test('open details, filter by window identity, replace within/across tabs and ho
     await press(byID(screen, 'pane.chip.y'));
     expect(screen.root.findAllByType(Row).map((n) => n.props.title)).toEqual(['three']);
     await act(async () => {
-      screen.update(<DetailPage focused loc={loc} nav={nav} header={() => null} />);
+      screen.update(detail('one'));
     });
     expect(byID(screen, 'chat.search')).toBeUndefined();
     expect(byID(screen, 'pane.chip.add')).toBeUndefined();
@@ -83,34 +142,42 @@ test('open details, filter by window identity, replace within/across tabs and ho
       {page: 'detail', loc: expect.objectContaining({block: 'two'})},
       true,
     );
-    await press(byID(screen, 'pane.switcher'));
-    await act(async () =>
-      screen.root
-        .findAllByType(Row)
-        .find((n) => n.props.title === 'three')
-        .props.action(),
-    );
+    expect(screen.root.findAllByProps({testID: 'pane.switcher'})).toHaveLength(0);
+    expect((await detailMenu(screen)).map((item) => item.id)).toEqual([
+      'chat.search',
+      'detail.panes',
+      'detail.workbench',
+      'detail.addPane',
+    ]);
+    expect(texts(screen)).toContain(`Codex · ${t('reconnectingPausedBadge')}`);
+    await selectMenuItem(screen, 'detail.panes');
+    const drawerRows = screen.root.findAllByType(Row);
+    expect(drawerRows.map((n) => n.props.title)).toEqual(['one', 'two']);
+    nav.mockClear();
+    await act(async () => drawerRows[1].props.action());
     expect(nav).toHaveBeenLastCalledWith(
-      {page: 'detail', loc: expect.objectContaining({block: 'three'})},
+      {page: 'detail', loc: expect.objectContaining({block: 'two'})},
       true,
     );
-    const renderHeader = (toggle, opts) => (
-      <>
-        {toggle}
-        {opts?.right}
-      </>
-    );
     await act(async () => {
-      screen.update(
-        <DetailPage focused loc={{mac, session, block: 'three'}} nav={nav} header={renderHeader} />,
-      );
+      screen.update(detail('three'));
     });
     expect(byID(screen, 'pane.chip.one')).toBeUndefined();
     expect(byID(screen, 'pane.chip.two')).toBeUndefined();
-    expect(byID(screen, 'pane.chip.three').props.accessibilityState.selected).toBe(true);
+    expect(byID(screen, 'pane.chip.three')).toBeUndefined();
     expect(byID(screen, 'pane.chip.add')).toBeUndefined();
-    expect(byID(screen, 'chat.search')).toBeDefined();
-    expect(byID(screen, 'detail.addPane').props.disabled).toBe(true);
+    expect(screen.root.findAllByProps({testID: 'pane.switcher'})).toHaveLength(0);
+    expect((await detailMenu(screen)).map((item) => item.id)).toEqual([
+      'chat.search',
+      'detail.workbench',
+      'detail.addPane',
+    ]);
+    expect(byID(screen, 'contextMenu.item.detail.panes')).toBeUndefined();
+    expect(byID(screen, 'contextMenu.item.detail.addPane').props.disabled).toBe(true);
+    await selectMenuItem(screen, 'chat.search');
+    expect(screen.root.findAllByProps({testID: 'chat.search.field'}).length).toBeGreaterThan(0);
+    expect((await detailMenu(screen))[0].label).toBe('关闭搜索');
+    await selectMenuItem(screen, 'chat.search');
     await act(async () => phone.set(key(mac, 'triage', session), {muted: true}));
     expect(phone.unread(mac, session, blocks[1])).toBe(false);
 
@@ -129,15 +196,13 @@ test('open details, filter by window identity, replace within/across tabs and ho
     jest.spyOn(phone, 'paneSync').mockImplementation(() => pending().promise);
     phone.connections.set(mac, {ready: true, lease: 'l', handle: 'h'});
     await act(async () => {
-      screen.update(
-        <DetailPage focused loc={{mac, session, block: 'three'}} nav={nav} header={renderHeader} />,
-      );
+      screen.update(detail('three'));
     });
     expect(byID(screen, 'pane.chip.one')).toBeUndefined();
     expect(byID(screen, 'pane.chip.two')).toBeUndefined();
-    const add = byID(screen, 'detail.addPane');
-    expect(add.props.disabled).toBe(false);
-    await press(add);
+    await detailMenu(screen);
+    expect(byID(screen, 'contextMenu.item.detail.addPane').props.disabled).toBe(false);
+    await selectMenuItem(screen, 'detail.addPane');
     const name = screen.root
       .findAllByType(TextInput)
       .find((n) => n.props.testID === 'pane.split.name');
@@ -162,6 +227,53 @@ test('open details, filter by window identity, replace within/across tabs and ho
     );
     expect(byID(screen, 'pane.split.submit')).toBeUndefined();
   } finally {
+    await act(async () => contextMenu.close());
+    if (screen) await act(async () => screen.unmount());
+    phone.connections.delete(mac);
+    jest.restoreAllMocks();
+  }
+});
+
+test('an unlinked terminal keeps its link action and exposes sync errors from the menu', async () => {
+  const mac = 'unlinked-terminal';
+  const session = 's';
+  const p = {...pane('one', 'w'), manual: true, mode: 'terminal', agent: '', thread: ''};
+  const problem = 'Failed to sync the terminal frame';
+  await phone.set(key(mac, 'catalog'), {sessions: [{id: session, blocks: [p]}], projects: []});
+  phone.connections.set(mac, {ready: true, lease: 'l', handle: 'h'});
+  jest.spyOn(phone, 'paneSync').mockRejectedValueOnce(Error(problem));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(
+        <SafeAreaProvider
+          initialMetrics={{
+            frame: {x: 0, y: 0, width: 390, height: 844},
+            insets: {top: 47, right: 0, bottom: 34, left: 0},
+          }}
+        >
+          <DetailPage
+            focused
+            loc={{mac, session, block: p.id}}
+            nav={jest.fn()}
+            header={(opts) => opts?.right}
+          />
+          <ContextMenuHost />
+        </SafeAreaProvider>,
+      );
+    });
+    const hint = screen.root.findAllByProps({testID: 'chat.unlinked'})[0];
+    expect(hint.parent.findAllByProps({testID: 'agent.associate'}).length).toBeGreaterThan(0);
+    expect((await detailMenu(screen)).map((item) => item.id)).toEqual([
+      'detail.workbench',
+      'detail.addPane',
+      'detail.status',
+    ]);
+    await selectMenuItem(screen, 'detail.status');
+    expect(alert).toHaveBeenCalledWith(t('paneStatus'), problem, [{text: t('ok')}]);
+  } finally {
+    await act(async () => contextMenu.close());
     if (screen) await act(async () => screen.unmount());
     phone.connections.delete(mac);
     jest.restoreAllMocks();
@@ -190,17 +302,12 @@ test('terminal auto mode claims the first layout and releases across view switch
           focused
           loc={loc}
           nav={jest.fn()}
-          header={(toggle, opts) => (
-            <>
-              {toggle}
-              {opts?.right}
-            </>
-          )}
+          header={(opts) => opts?.right}
         />,
       );
     });
-    expect(byID(screen, 'chat.search')).toBeDefined();
-    expect(byID(screen, 'detail.addPane')).toBeDefined();
+    expect((await detailMenu(screen)).map((item) => item.id)).toContain('chat.search');
+    await act(async () => contextMenu.close());
     const grid = screen.root.findByType('FerryGrid');
     expect(grid.props.widthMode).toBe('auto');
     const layout = (rows) =>
@@ -217,8 +324,11 @@ test('terminal auto mode claims the first layout and releases across view switch
     await layout(49);
     expect(rpc).not.toHaveBeenCalled();
     await press(byID(screen, 'tab.终端'));
-    expect(byID(screen, 'chat.search')).toBeUndefined();
-    expect(byID(screen, 'detail.addPane')).toBeDefined();
+    expect((await detailMenu(screen)).map((item) => item.id)).toEqual([
+      'detail.workbench',
+      'detail.addPane',
+    ]);
+    await act(async () => contextMenu.close());
     expect(texts(screen)).toContain('自动 · 随屏');
     expectViewport(1, {columns: 53, rows: 49, take: true});
 
@@ -234,6 +344,206 @@ test('terminal auto mode claims the first layout and releases across view switch
     expectViewport(5, null);
     expect(rpc).toHaveBeenCalledTimes(5);
   } finally {
+    await act(async () => contextMenu.close());
+    if (screen) await act(async () => screen.unmount());
+    phone.connections.delete(mac);
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  }
+});
+
+test('a busy pane only offers to queue a text draft it can accept', async () => {
+  const mac = 'queue-draft';
+  const session = 's';
+  const p = {...pane('one', 'w'), active: 'turn'};
+  const target = targetOf(session, p);
+  const id = targetID(mac, target);
+  const draftKey = phone.draftKey(mac, target);
+  const imageKey = key(mac, 'draftPhotos', id);
+  const quoteKey = key(mac, 'quote', id);
+  const queueKey = key(mac, 'queue', id);
+  await phone.set(key(mac, 'catalog'), {sessions: [{id: session, blocks: [p]}], projects: []});
+  await phone.set(quoteKey, {text: 'Earlier\n\ncontext', author: 'assistant'});
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(
+        <DetailPage
+          focused
+          loc={{mac, session, block: p.id}}
+          nav={jest.fn()}
+          header={() => null}
+        />,
+      );
+    });
+    expect(byID(screen, 'chat.queue')).toBeUndefined();
+    await act(async () => {
+      phone.edit(draftKey, '  next message  ');
+      await phone.set(key(mac, 'photo', 'attachment'), {
+        localId: 'attachment',
+        name: 'photo.png',
+        mime: 'image/png',
+        base64: 'YQ==',
+        size: 1,
+        width: 1,
+        height: 1,
+        status: 'ready',
+      });
+      await phone.set(imageKey, ['attachment']);
+    });
+    expect(byID(screen, 'chat.queue')).toBeUndefined();
+    await act(async () => phone.set(imageKey, undefined));
+    expect(byID(screen, 'chat.queue').props.disabled).toBe(false);
+    await press(byID(screen, 'chat.queue'));
+    expect(phone.get(queueKey, undefined)).toMatchObject({
+      text: '> Earlier\n>\n> context\n\n  next message  ',
+      automatic: true,
+    });
+    expect(phone.draft(draftKey).text).toBe('');
+    expect(phone.get(quoteKey, undefined)).toBeUndefined();
+    expect(screen.root.findAllByProps({testID: 'chat.quote.bar'})).toHaveLength(0);
+    expect(byID(screen, 'chat.queue')).toBeUndefined();
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
+});
+
+test('a quoted reply stays outside the draft through send, restore, and the canonical echo', async () => {
+  jest.useFakeTimers();
+  const mac = 'send-quote',
+    session = 's',
+    p = pane('one', 'w'),
+    target = targetOf(session, p);
+  const context = '> older context\n\n  first line\r\n\r\nsecond line';
+  const outgoing = '> first line\n>\n> second line\n\n  reply  ';
+  const sync = {
+    ...target,
+    chat: {
+      ...target,
+      mode: 'live',
+      requests: [],
+      turns: [{id: 'previous', items: [{id: 'user', type: 'userMessage', text: context}]}],
+    },
+    screen: {...target, frameID: 'v'},
+  };
+  const connection = {ready: true, lease: 'l', handle: 'h'};
+  const echo = pending();
+  await phone.set(key(mac, 'catalog'), {sessions: [{id: session, blocks: [p]}], projects: []});
+  phone.connections.set(mac, connection);
+  jest
+    .spyOn(phone, 'paneSync')
+    .mockResolvedValueOnce(sync)
+    .mockImplementation(() => echo.promise);
+  jest.spyOn(phone, 'refresh').mockResolvedValue();
+  jest.spyOn(phone, 'slashCommands').mockResolvedValue({commands: []});
+  const rpc = jest
+    .spyOn(phone, 'rpc')
+    .mockResolvedValueOnce({status: 'rejected', result: {message: '不可写'}})
+    .mockResolvedValueOnce({status: 'completed', result: {}});
+  const draft = () =>
+    screen.root.findAllByType(TextInput).find((n) => n.props.testID === 'chat.draft');
+  const bar = () => screen.root.findAllByProps({testID: 'chat.quote.bar'})[0];
+  const edit = (value) => act(async () => draft().props.onChangeText(value));
+  const quoteMessage = async () => {
+    const bubble = screen.root.findAllByProps({testID: 'chat.bubble.user'})[0];
+    const menu = bubble.findAll((n) => !!n.props.accessibilityActions && !!n.props.onLongPress)[0];
+    await act(async () => menu.props.onLongPress());
+    await selectMenuItem(screen, 'quote');
+  };
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(
+        <SafeAreaProvider
+          initialMetrics={{
+            frame: {x: 0, y: 0, width: 390, height: 844},
+            insets: {top: 47, right: 0, bottom: 34, left: 0},
+          }}
+        >
+          <DetailPage
+            focused
+            loc={{mac, session, block: p.id}}
+            nav={jest.fn()}
+            header={() => null}
+          />
+          <ContextMenuHost />
+        </SafeAreaProvider>,
+      );
+    });
+    expect(byID(screen, 'chat.send').props.disabled).toBe(true);
+    await quoteMessage();
+    expect(draft().props.value).toBe('');
+    expect(
+      bar()
+        .findAllByType(Text)
+        .map((n) => n.props.children),
+    ).toEqual(['引用', 'first line second line']);
+    expect(byID(screen, 'chat.send').props.disabled).toBe(true);
+    await edit('  reply  ');
+    await press(byID(screen, 'chat.quote.clear'));
+    expect(bar()).toBeUndefined();
+    expect(draft().props.value).toBe('  reply  ');
+
+    await quoteMessage();
+    expect(draft().props.value).toBe('  reply  ');
+    expect(phone.get(key(mac, 'quote', targetID(mac, target)), undefined)).toEqual({
+      text: 'first line\n\nsecond line',
+      author: 'user',
+    });
+    expect(byID(screen, 'chat.send').props.disabled).toBe(false);
+    await press(byID(screen, 'chat.send'));
+    expect(rpc).toHaveBeenCalledWith(
+      mac,
+      'send',
+      expect.objectContaining({text: outgoing}),
+      connection,
+    );
+    expect(bar()).toBeUndefined();
+    expect(draft().props.value).toBe('');
+
+    const local = screen.root.findByType(LocalBubble);
+    expect(local.props.message).toMatchObject({status: 'failed', text: outgoing});
+    expect(local.findAllByProps({testID: 'chat.bubble.quote'}).length).toBeGreaterThan(0);
+    await edit('new draft');
+    await press(button(screen, '放回输入框'));
+    expect(
+      bar()
+        .findAllByType(Text)
+        .map((n) => n.props.children),
+    ).toContain('first line second line');
+    expect(draft().props.value).toBe('new draft\n\n  reply  ');
+    expect(screen.root.findAllByType(LocalBubble)).toHaveLength(0);
+
+    await press(byID(screen, 'chat.send'));
+    const message = screen.root.findByType(LocalBubble).props.message;
+    expect(message).toMatchObject({
+      status: 'sent',
+      text: '> first line\n>\n> second line\n\nnew draft\n\n  reply  ',
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(41);
+      echo.resolve({
+        ...sync,
+        chat: {
+          ...sync.chat,
+          turns: [
+            ...sync.chat.turns,
+            {id: 'reply', items: [{id: message.op, type: 'userMessage', text: message.text}]},
+          ],
+        },
+      });
+    });
+    expect(phone.outbox(key(mac, 'outbox', targetID(mac, target)))).toEqual([]);
+    expect(screen.root.findAllByType(LocalBubble)).toHaveLength(0);
+    const quotes = screen.root.findAll(
+      (node) => typeof node.type === 'string' && node.props.testID === 'chat.bubble.quote',
+    );
+    expect(quotes.map((quote) => quote.findByType(Text).props.children)).toEqual([
+      'older context',
+      'first line\n\nsecond line',
+    ]);
+  } finally {
+    await act(async () => contextMenu.close());
     if (screen) await act(async () => screen.unmount());
     phone.connections.delete(mac);
     jest.restoreAllMocks();
@@ -443,7 +753,7 @@ test('long press exposes real actions, code scrolls horizontally and copied feed
     items[0].onPress();
     expect(Native.copy).toHaveBeenLastCalledWith(source);
     items[1].onPress();
-    expect(quote).toHaveBeenLastCalledWith(source);
+    expect(quote).toHaveBeenLastCalledWith(source, 'assistant');
     items[2].onPress();
     expect(Native.copy).toHaveBeenLastCalledWith('a'.repeat(240));
     items[3].onPress();

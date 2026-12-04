@@ -38,6 +38,7 @@ export interface ContextMenuRequest {
   title?: string;
   subtitle?: string;
   anchor?: ContextMenuAnchor;
+  dismissBeforeAction?: boolean;
   items: ContextMenuItem[];
 }
 
@@ -111,12 +112,14 @@ function MenuItemRow({
   stagger,
   reduced,
   palette,
+  select,
 }: {
   item: ContextMenuItem;
   index: number;
   stagger: boolean;
   reduced: boolean;
   palette: ReturnType<typeof useTheme>['palette'];
+  select: (item: ContextMenuItem) => void;
 }) {
   const shouldStagger = stagger && !reduced;
   const itemAnim = useRef(new Animated.Value(shouldStagger ? 0 : 1)).current;
@@ -161,8 +164,7 @@ function MenuItemRow({
         disabled={item.disabled}
         onPress={() => {
           haptic(item.destructive ? 'medium' : 'selection');
-          if (!item.keepOpen) contextMenu.close();
-          item.onPress?.();
+          select(item);
         }}
         style={({pressed}) => [
           styles.item,
@@ -203,6 +205,7 @@ export function ContextMenuHost() {
   const prevRequestRef = useRef<ContextMenuRequest | null>(request);
   const renderedRef = useRef<RenderedMenu | null>(rendered);
   const cycleRef = useRef(0);
+  const afterDismiss = useRef<ContextMenuItem['onPress']>(undefined);
 
   activeRequestRef.current = request;
   renderedRef.current = rendered;
@@ -305,8 +308,39 @@ export function ContextMenuHost() {
     };
   }, [anim, contentAnim]);
 
-  if (!rendered) return null;
+  function runDismissedAction() {
+    const action = afterDismiss.current;
+    afterDismiss.current = undefined;
+    action?.();
+  }
+
+  useEffect(() => {
+    if (!rendered && Platform.OS !== 'ios') runDismissedAction();
+  }, [rendered]);
+
+  const modalProps = {
+    visible: !!rendered,
+    transparent: true,
+    animationType: 'none' as const,
+    statusBarTranslucent: true,
+    onDismiss: runDismissedAction,
+    onRequestClose: contextMenu.close,
+  };
+  if (!rendered) return <Modal {...modalProps} />;
   const activeMenu = rendered.request;
+
+  function select(item: ContextMenuItem) {
+    if (contextMenu.current !== activeMenu || item.disabled) return;
+    if (!item.keepOpen) {
+      if (activeMenu.dismissBeforeAction) {
+        afterDismiss.current = item.onPress;
+        contextMenu.close();
+        return;
+      }
+      contextMenu.close();
+    }
+    item.onPress?.();
+  }
 
   const {width: screenW, height: screenH} = Dimensions.get('window');
   const estimatedHeight =
@@ -347,13 +381,7 @@ export function ContextMenuHost() {
   const backdropColor = dark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(0, 0, 0, 0.18)';
 
   return (
-    <Modal
-      visible
-      transparent
-      animationType="none"
-      statusBarTranslucent
-      onRequestClose={() => contextMenu.close()}
-    >
+    <Modal {...modalProps}>
       <View style={styles.root} pointerEvents={request ? 'auto' : 'none'}>
         <Pressable
           testID="contextMenu.backdrop"
@@ -430,6 +458,7 @@ export function ContextMenuHost() {
                   stagger={rendered.stagger}
                   reduced={reduced}
                   palette={palette}
+                  select={select}
                 />
               ))}
             </Animated.View>

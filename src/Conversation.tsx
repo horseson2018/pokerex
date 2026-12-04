@@ -22,6 +22,7 @@ import {
   ChatBubble,
   ChatReduceMotion,
   UserBubble,
+  UserBubbleContent,
   type BubblePosition,
 } from './ChatBubble';
 import {MediaThumb} from './ImageViewer';
@@ -224,6 +225,7 @@ function CodeBlock({
       </View>
       <ScrollView
         testID="chat.code.scroll"
+        onTouchStart={(event) => event.stopPropagation()}
         horizontal
         directionalLockEnabled
         nestedScrollEnabled
@@ -525,26 +527,8 @@ const ToolGroup = memo(
 );
 
 function UserText({text, active = false}: {text: string; active?: boolean}) {
-  useI18n();
-  const {palette} = useTheme();
   const mark = useMark(active);
-  const body = [s.text, {color: palette.chatUserInk}];
-  if (!text.includes('[图片]')) return <Text style={body}>{mark(text)}</Text>;
-  return (
-    <View style={styles.userParts}>
-      {text.split(/(\[图片\])/).map((part, i) =>
-        part === '[图片]' ? (
-          <View key={i} style={styles.imageTag}>
-            <Text style={[styles.imageLabel, {color: palette.chatUserInk}]}>[{t('photo')}]</Text>
-          </View>
-        ) : part ? (
-          <Text key={i} style={body}>
-            {mark(part)}
-          </Text>
-        ) : null,
-      )}
-    </View>
-  );
+  return <UserBubbleContent text={text} renderText={mark} />;
 }
 
 function stripImagePlaceholders(text: string, images: MediaRef[]): string {
@@ -1033,6 +1017,7 @@ export function Timeline({
   focusKey = '',
   query = '',
   activeAnchor,
+  topInset = 0,
   children,
 }: {
   mac: string;
@@ -1053,6 +1038,7 @@ export function Timeline({
   focusKey?: string;
   query?: string;
   activeAnchor?: string;
+  topInset?: number;
   children?: React.ReactNode;
 }) {
   useI18n();
@@ -1149,7 +1135,10 @@ export function Timeline({
               maybeLoadOlder(e);
             }}
             onContentSizeChange={reading.restore}
-            contentContainerStyle={styles.timelineContent}
+            contentContainerStyle={[
+              styles.timelineContent,
+              topInset > 0 && {paddingTop: styles.timelineContent.paddingVertical + topInset},
+            ]}
           >
             <View collapsable={false}>
               {loadingOlder && (
@@ -1294,14 +1283,6 @@ const styles = StyleSheet.create({
   requests: {gap: 10},
   activity: {gap: 8},
   byline: {fontWeight: '600', fontSize: 14},
-  userParts: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center'},
-  imageTag: {
-    borderRadius: 10,
-    paddingVertical: 1,
-    paddingHorizontal: 7,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-  },
-  imageLabel: {fontSize: 12, lineHeight: 18, fontWeight: '600'},
   caption: {fontSize: 12},
   request: {borderRadius: 16, padding: 14, borderWidth: StyleSheet.hairlineWidth, gap: 10},
   requestTitle: {flexDirection: 'row', alignItems: 'center', gap: 8},

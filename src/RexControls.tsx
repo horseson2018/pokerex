@@ -146,7 +146,10 @@ export function TerminalControls({
     }
   }
   return (
-    <View style={[styles.bar, {backgroundColor: palette.terminalBar}]}>
+    <View
+      onTouchStart={(event) => event.stopPropagation()}
+      style={[styles.bar, {backgroundColor: palette.terminalBar}]}
+    >
       <View style={styles.modeRow}>
         <View style={styles.tabs}>
           {['逐键', '整行'].map((label) => {

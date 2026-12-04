@@ -161,6 +161,10 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     padding: 3,
     gap: 4,
+    shadowColor: '#000000',
+    shadowOffset: {width: 0, height: 3},
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
   },
   capsule: {
     position: 'absolute',

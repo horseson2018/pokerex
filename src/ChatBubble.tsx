@@ -1,7 +1,17 @@
 import React, {createContext, useContext, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {Animated, Easing, Pressable, StyleSheet, type GestureResponderEvent} from 'react-native';
+import {
+  Animated,
+  Easing,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
 import {useI18n} from './i18n';
+import {parseQuotedMessage} from './quote';
 import {useTheme} from './theme';
+import {s} from './ui';
 
 export type BubblePosition = 'single' | 'first' | 'middle' | 'last';
 export const ChatReduceMotion = createContext(true);
@@ -157,6 +167,71 @@ export function UserBubble({
   );
 }
 
+export function BubbleQuote({
+  text,
+  renderText,
+}: {
+  text: string;
+  renderText?: (value: string) => React.ReactNode;
+}) {
+  const {palette} = useTheme();
+  return (
+    <View
+      testID="chat.bubble.quote"
+      style={[
+        styles.quote,
+        {backgroundColor: palette.dark ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.14)'},
+      ]}
+    >
+      <View style={[styles.quoteLine, {backgroundColor: palette.chatUserInk}]} />
+      <Text
+        numberOfLines={3}
+        ellipsizeMode="tail"
+        style={[styles.quoteText, {color: palette.chatUserInk}]}
+      >
+        {renderText ? renderText(text) : text}
+      </Text>
+    </View>
+  );
+}
+
+export function UserBubbleContent({
+  text,
+  renderText = (value) => value,
+}: {
+  text: string;
+  renderText?: (value: string) => React.ReactNode;
+}) {
+  const {t} = useI18n();
+  const {palette} = useTheme();
+  const {quote, body} = parseQuotedMessage(text);
+  const bodyStyle = [s.text, {color: palette.chatUserInk}];
+  return (
+    <>
+      {!!quote && <BubbleQuote text={quote} renderText={renderText} />}
+      {body.includes('[图片]') ? (
+        <View style={styles.userParts}>
+          {body.split(/(\[图片\])/).map((part, i) =>
+            part === '[图片]' ? (
+              <View key={i} style={styles.imageTag}>
+                <Text style={[styles.imageLabel, {color: palette.chatUserInk}]}>
+                  [{t('photo')}]
+                </Text>
+              </View>
+            ) : part ? (
+              <Text key={i} style={bodyStyle}>
+                {renderText(part)}
+              </Text>
+            ) : null,
+          )}
+        </View>
+      ) : (
+        !!body && <Text style={bodyStyle}>{renderText(body)}</Text>
+      )}
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
   bubble: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -170,6 +245,24 @@ const styles = StyleSheet.create({
     shadowOffset: {width: 0, height: 4},
   },
   userContent: {paddingVertical: 9, paddingHorizontal: 14, gap: 4},
+  quote: {
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 9,
+    flexDirection: 'row',
+    gap: 7,
+    marginBottom: 6,
+  },
+  quoteLine: {width: 2.5, borderRadius: 2, opacity: 0.55},
+  quoteText: {fontSize: 13, lineHeight: 18, opacity: 0.84, flexShrink: 1},
+  userParts: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center'},
+  imageTag: {
+    borderRadius: 10,
+    paddingVertical: 1,
+    paddingHorizontal: 7,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  imageLabel: {fontSize: 12, lineHeight: 18, fontWeight: '600'},
   assistant: {
     alignSelf: 'flex-start',
     width: '92%',

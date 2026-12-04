@@ -15,6 +15,8 @@ iOS mobile companion for [Rex](https://rex.superlogical.com) — control local M
 - **Adaptive Mobile Terminal** — Automatically adapts to phone viewport dimensions (`Auto · Fit Phone`) on enter and restores Mac PTY size on exit, with pinch-to-zoom 2D TUI rendering for full-screen tools (`lazygit`, `yazi`, `vim`, `htop`).
 - **Synced Rex Hierarchy** — Mirrors Mac Rex sessions, tabs, and live panel titles; create new windows and split panels directly from iPhone.
 - **Bilingual iOS App (EN / 中文)** — Follows iOS system language automatically with instant in-app switching (`System / 中文 / English`).
+- **Power Tools** — Reusable command snippets for terminal and chat, an extra key row (`⌫ ^D ^Z ^L ^R ^A ^E ^U ^W`), pane maximize / “Show on Mac”, and Git fetch / unstage-all in the workbench.
+- **App Lock** — Optional Face ID / Touch ID / passcode lock with a configurable grace period and an app-switcher privacy shield.
 
 ---
 
@@ -65,7 +67,8 @@ Open `ios/PaneFerryRN.xcworkspace` in Xcode, select your Development Team and co
 ## Verification
 
 ```bash
-npm test                    # TypeScript, ESLint (0 warnings), Prettier, history, outbox & Jest suites
+npm test                    # TypeScript, ESLint (0 warnings), Prettier, history, outbox, logic & Jest suites
+npm run check:logic         # Pure-logic node:test suites only (fast)
 ```
 
 ---

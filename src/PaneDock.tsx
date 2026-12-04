@@ -20,6 +20,10 @@ const groups = [
   ['untracked', 'untracked'],
   ['conflicts', 'conflicts'],
 ] as const;
+/** `git add -A` has work to do only when something is unstaged, untracked or conflicted. */
+export function canStageAll(status: Pick<DockStatus, 'unstaged' | 'untracked' | 'conflicts'>) {
+  return status.unstaged.length + status.untracked.length + status.conflicts.length > 0;
+}
 type Data = {
   diff?: DockDiff;
   files?: {entries: DockFileEntry[]};
@@ -228,9 +232,26 @@ export function PaneDock({
                 <View style={styles.actions}>
                   <Button
                     compact
+                    id="dock.stageAll"
                     label={t('stageAll')}
-                    disabled={busy}
+                    disabled={busy || !canStageAll(status)}
                     onPress={() => git('stageAll')}
+                  />
+                  {status.staged.length > 0 && (
+                    <Button
+                      compact
+                      id="dock.unstageAll"
+                      label={t('unstageAll')}
+                      disabled={busy}
+                      onPress={() => git('unstageAll')}
+                    />
+                  )}
+                  <Button
+                    compact
+                    id="dock.fetch"
+                    label={t('fetch')}
+                    disabled={busy}
+                    onPress={() => git('fetch')}
                   />
                   <Button compact label={t('pull')} disabled={busy} onPress={() => git('pull')} />
                   <Button compact label={t('push')} disabled={busy} onPress={() => git('push')} />

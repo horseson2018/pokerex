@@ -20,12 +20,13 @@ export function useMessageMenu(text: string, align: 'left' | 'right' = 'left') {
     const anchor = anchorFromEvent(event, align);
     haptic('medium');
     let code = '';
-    if (/[~\x60]{3}|^ {4}/m.test(text)) {
+    if (/[~\x60]{3}|^(?: {4}|\t)/m.test(text)) {
       try {
         const blocks = JSON.parse(await Native.markdown(text)) as {kind: string; body?: string}[];
         code = blocks
           .filter((b) => b.kind === 'code')
           .map((b) => b.body)
+          .filter(Boolean)
           .join('\n\n');
       } catch {}
     }

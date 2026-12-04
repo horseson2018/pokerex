@@ -69,7 +69,7 @@ import {
 import {ImageTray, uploadAttachments, type AttachmentUpdate} from './ImageTray';
 import {ImageViewer} from './ImageViewer';
 import {confirmDeletePane, openPane, type Nav} from './Pages';
-import {anchorFromEvent} from './ContextMenu';
+import {anchorFromEvent, contextMenu, type ContextMenuItem} from './ContextMenu';
 import {AgentLink} from './AgentLink';
 import {DetailSwitch} from './DetailSwitch';
 import {useReduceMotion} from './NavStack';
@@ -77,6 +77,8 @@ import {useReduceMotion} from './NavStack';
 import {PaneDock} from './PaneDock';
 import {useTerminalViewport} from './useTerminalViewport';
 import {clampFontScale, pushLineHistory, TerminalControls} from './RexControls';
+import {SnippetSheet} from './SnippetSheet';
+import {insertIntoDraft, terminalDelivery, type Snippet, type SnippetMode} from './snippets';
 import {defaultCommands, QueuedBar, SlashMenu} from './SlashMenu';
 
 type Mode = '会话' | '终端';
@@ -358,6 +360,8 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     setHitCursor(0);
   }, [pane.id]);
   const [addingPane, setAddingPane] = useState(false);
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [layoutBusy, setLayoutBusy] = useState(false);
   function selectPane(p: Pane) {
     setSwitcher(false);
     if (p.id !== pane.id) openPane(nav, mac, loc.session, p, undefined, true);
@@ -1094,6 +1098,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     text: string,
     attachments: PendingAttachment[],
     update: AttachmentUpdate,
+    enter = true,
   ) {
     if (!c || !screenReady) throw Error(translateText('terminalSyncPending'));
     const generation = inputEpoch.current;
@@ -1124,6 +1129,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       valid,
     );
     if (ids.length && !text.trim() && !pane.agent) return;
+    if (!enter) return;
     try {
       // Typing changes the PTY fingerprint. Enter must refer to the new frame.
       const updated = pane.manual
@@ -1137,6 +1143,71 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     }
   }
   const darkSurface = mode === '终端';
+  function recordTerminalHistory(entry: string) {
+    const currentHistory = phone.get<string[]>(ttyHistoryKey, []);
+    const updated = pushLineHistory(currentHistory, entry);
+    if (updated !== currentHistory) phone.set(ttyHistoryKey, updated).catch((e) => phone.report(e));
+  }
+  async function deliverSnippet(snippet: Snippet, delivery: SnippetMode) {
+    if (current.current === '终端') {
+      const {text} = terminalDelivery(snippet);
+      await submitLine(text, [], () => {}, delivery === 'run');
+      if (delivery === 'run') recordTerminalHistory(text);
+      return;
+    }
+    if (delivery === 'insert') {
+      phone.edit(draftKey, insertIntoDraft(phone.draft(draftKey).text, snippet.text));
+      return;
+    }
+    phone.edit(draftKey, snippet.text);
+    const sent = await sendDraft(snippet.text);
+    if (sent === false) throw Error(translateText('snippetUnavailable'));
+  }
+  async function layoutAction(run: () => Promise<unknown>) {
+    if (layoutBusy) return;
+    setLayoutBusy(true);
+    try {
+      await run();
+      haptic('success');
+    } catch (e) {
+      haptic('error');
+      if (alive.current) setError(err(e));
+    } finally {
+      if (alive.current) setLayoutBusy(false);
+    }
+  }
+  const zoomed = phone.zoomed(mac, t);
+  function openMoreMenu(event?: Parameters<typeof anchorFromEvent>[0]) {
+    const items: ContextMenuItem[] = [
+      {
+        id: 'detail.more.snippets',
+        label: translateText('snippets'),
+        icon: 'text.append',
+        onPress: () => setSnippetsOpen(true),
+      },
+      {
+        id: 'detail.more.zoom',
+        label: translateText(zoomed ? 'unzoomPane' : 'zoomPane'),
+        icon: zoomed ? 'arrow.down.right.and.arrow.up.left' : 'arrow.up.left.and.arrow.down.right',
+        disabled: !c?.ready || layoutBusy,
+        onPress: () => layoutAction(() => phone.zoomPane(mac, t, !zoomed, c)),
+      },
+      {
+        id: 'detail.more.focusMac',
+        label: translateText('showOnMac'),
+        icon: 'desktopcomputer',
+        disabled: !c?.ready || layoutBusy,
+        onPress: () => layoutAction(() => phone.focusOnMac(mac, t, c)),
+      },
+    ];
+    contextMenu.open({
+      title: pane.name,
+      anchor: anchorFromEvent(event, 'right'),
+      items,
+    });
+  }
+  const snippetsEnabled =
+    mode === '终端' ? screenReady : chatReady && writable && !loc.request && !loc.event;
   const problem = localizeError(error || syncError);
   const status = !c?.ready
     ? translateText('reconnectingPausedBadge')
@@ -1255,6 +1326,14 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                   disabled={!c?.ready}
                   darkSurface={darkSurface}
                   onPress={() => setAddingPane(true)}
+                />
+                <IconButton
+                  id="detail.more"
+                  icon="ellipsis"
+                  size={34}
+                  label={translateText('moreActions')}
+                  darkSurface={darkSurface}
+                  onPress={() => openMoreMenu()}
                 />
               </>
             ) : undefined,
@@ -1757,12 +1836,8 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               phone.set(fontScaleKey, clampFontScale(next), true).catch((e) => phone.report(e));
             }}
             history={ttyHistory}
-            onRecordHistory={(entry) => {
-              const currentHistory = phone.get<string[]>(ttyHistoryKey, []);
-              const updated = pushLineHistory(currentHistory, entry);
-              if (updated !== currentHistory)
-                phone.set(ttyHistoryKey, updated).catch((e) => phone.report(e));
-            }}
+            onRecordHistory={recordTerminalHistory}
+            openSnippets={!loc.event && !loc.request ? () => setSnippetsOpen(true) : undefined}
           />
         </Animated.View>
       </View>
@@ -1778,6 +1853,14 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             if (sent) switchMode('会话');
             return sent;
           }}
+        />
+      )}
+      {focused && snippetsOpen && !loc.event && !loc.request && (
+        <SnippetSheet
+          context={mode === '终端' ? 'terminal' : 'chat'}
+          enabled={snippetsEnabled}
+          onClose={() => setSnippetsOpen(false)}
+          onUse={deliverSnippet}
         />
       )}
       <ImageViewer mac={mac} media={viewingMedia} onClose={() => setViewingMedia(undefined)} />

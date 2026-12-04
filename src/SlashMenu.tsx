@@ -23,7 +23,7 @@ function describeCommand({name, description}: SlashCommand) {
 export function extractPreviewUrls(text: string, macHost: string): string[] {
   const urls = new Set<string>();
   const links =
-    /(?:https?:\/\/)?(localhost|127\.0\.0\.1|10(?:\.\d{1,3}){3}|(?:[a-z\d-]+\.)+local):(\d{1,5})([/?#][^\s<>"'`，。；]*)?/gi;
+    /(?:https?:\/\/)?(localhost|0\.0\.0\.0|127\.0\.0\.1|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2}|(?:[a-z\d-]+\.)+local):(\d{1,5})([/?#][^\s<>"'`，。；]*)?/gi;
   for (const match of text.matchAll(links)) {
     const start = match.index ?? 0;
     const before = text.slice(0, start);
@@ -34,10 +34,12 @@ export function extractPreviewUrls(text: string, macHost: string): string[] {
     if (
       +match[2] > 65535 ||
       +match[2] < 1 ||
-      (host.startsWith('10.') && host.split('.').some((n) => +n > 255))
+      (/^[\d.]+$/.test(host) && host.split('.').some((n) => +n > 255))
     )
       continue;
-    const lan = host === 'localhost' || host === '127.0.0.1' ? macHost : host;
+    // Loopback and wildcard binds are only reachable from the phone through the Mac's LAN host.
+    const loopback = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0';
+    const lan = loopback ? macHost : host;
     if (!lan || !/^[a-z\d.-]+$/i.test(lan) || /^(?:0\.|127\.|localhost$)/i.test(lan)) continue;
     const protocol = /^https:\/\//i.test(match[0]) ? 'https://' : 'http://';
     const path = (match[3] ?? '').replace(/[.,;:!?)\]}]+$/, '');

@@ -35,6 +35,8 @@ import {PaneChips} from './PaneChips';
 import {awaitingApproval, panesByTab, relativeTime, isPaneRunning} from './pulse';
 import Native from '../specs/NativeFerry';
 import {phone, usePhone} from './store';
+import {changeAppLock} from './AppLock';
+import {LOCK_GRACE_CHOICES, type LockGrace} from './lockPolicy';
 import {
   key,
   type Location,
@@ -1633,6 +1635,64 @@ const routeLabels = {
   relayOnly: 'relayOnly',
 } as const satisfies Record<RoutePreference, MessageKey>;
 const languageChoices = ['system', 'zh', 'en'] as const;
+const lockChoices = ['off', 'on'] as const;
+const graceLabels = {
+  0: 'lockImmediately',
+  60: 'lockAfterOneMinute',
+  300: 'lockAfterFiveMinutes',
+  900: 'lockAfterFifteenMinutes',
+} as const satisfies Record<LockGrace, MessageKey>;
+const graceChoices = LOCK_GRACE_CHOICES.map(String) as `${LockGrace}`[];
+function AppLockSettings() {
+  usePhone();
+  useI18n();
+  const {palette} = useTheme();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const setting = phone.lockSetting;
+  async function change(enabled: boolean, grace?: LockGrace) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setError(await changeAppLock(enabled, grace));
+    } catch (e) {
+      setError(localizeError(e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <GroupedSection title={t('security')}>
+      <View style={{gap: 10, padding: 12}}>
+        <Text style={[s.label, {color: palette.ink}]}>{t('appLock')}</Text>
+        <Text style={[s.muted, {color: palette.secondary}]}>{t('appLockHint')}</Text>
+        <Tabs
+          names={lockChoices}
+          selected={setting.enabled ? 'on' : 'off'}
+          label={(name) => t(name === 'on' ? 'appLockOn' : 'appLockOff')}
+          select={(name) => change(name === 'on')}
+        />
+        {setting.enabled && (
+          <>
+            <Text style={[s.label, {color: palette.ink}]}>{t('lockAfter')}</Text>
+            <Tabs
+              names={graceChoices}
+              selected={String(setting.grace) as `${LockGrace}`}
+              label={(name) => t(graceLabels[Number(name) as LockGrace])}
+              select={(name) => change(true, Number(name) as LockGrace)}
+            />
+          </>
+        )}
+        {!!error && (
+          <Text testID="appLock.settingsError" style={[s.error, {color: palette.danger}]}>
+            {error}
+          </Text>
+        )}
+      </View>
+    </GroupedSection>
+  );
+}
 const languageLabels = {
   system: 'systemLanguage',
   zh: 'chineseLanguage',
@@ -1657,6 +1717,7 @@ export function Diagnostics({initialMac, close}: {initialMac?: string; close: ()
             select={(name) => phone.setLanguagePreference(name).catch((e) => phone.report(e))}
           />
         </GroupedSection>
+        <AppLockSettings />
         {devices.length > 1 && (
           <GroupedSection title={t('myMacs')}>
             {devices.map((d) => (

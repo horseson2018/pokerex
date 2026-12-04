@@ -18,6 +18,7 @@ import {Button, IconButton, Loading, s} from './src/ui';
 import {ContextMenuHost} from './src/ContextMenu';
 import {NavStack, useReduceMotion} from './src/NavStack';
 import {useTheme} from './src/theme';
+import {AppLockScreen, PrivacyShield, useAppLockLifecycle} from './src/AppLock';
 
 type Entry = {key: string; route: Route};
 const home: Entry = {key: 'home', route: {page: 'home'}};
@@ -194,6 +195,8 @@ function Root() {
   const [restored, setRestored] = useState(false),
     [showSafeMode, setShowSafeMode] = useState(false),
     [diagnostics, setDiagnostics] = useState(false);
+  const shield = useAppLockLifecycle();
+  const locked = phone.locked;
   const initialized = phone.initialized;
   const inboxReady = useRef(false);
   useEffect(() => {
@@ -384,13 +387,20 @@ function Root() {
       />
       {diagnostics && <Diagnostics close={() => setDiagnostics(false)} />}
       <ContextMenuHost />
-      <KeyboardAvoidingView behavior="padding" style={s.grow}>
+      <KeyboardAvoidingView
+        behavior="padding"
+        style={s.grow}
+        accessibilityElementsHidden={locked}
+        importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'}
+      >
         {initialized && restored ? (
           <NavStack stack={stack} renderItem={renderItem} keyExtractor={entryKey} onPop={back} />
         ) : (
           renderItem(top, stack.length - 1, true)
         )}
       </KeyboardAvoidingView>
+      {locked && <AppLockScreen />}
+      {shield && !locked && <PrivacyShield />}
     </AnimatedSafeArea>
   );
 }

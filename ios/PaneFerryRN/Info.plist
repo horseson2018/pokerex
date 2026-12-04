@@ -79,6 +79,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>扫描 Mac 屏幕上的一次性配对码。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存聊天或终端中的图片到相册。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>发现附近的 Mac，安全连接其中的 Rex 会话。</string>
 	<key>CFBundleURLTypes</key>

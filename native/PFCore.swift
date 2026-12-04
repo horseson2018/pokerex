@@ -1,3 +1,4 @@
+import Photos
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
@@ -306,6 +307,37 @@ typealias PFCallback = (String?, String?) -> Void
       }
       parent.present(sheet, animated: true) {
         reply("ok", nil)
+      }
+    } catch {
+      reply(nil, error.localizedDescription)
+    }
+  }
+  @objc func saveToPhotos(_ filePath: String, reply: @escaping PFCallback) {
+    do {
+      let dir = try mediaCacheDirectory().standardizedFileURL
+      let rawURL = filePath.hasPrefix("file://")
+        ? URL(string: filePath)
+        : URL(fileURLWithPath: filePath)
+      guard let url = rawURL?.standardizedFileURL,
+        url.path.hasPrefix(dir.path + "/"),
+        FileManager.default.fileExists(atPath: url.path)
+      else {
+        throw FerryError("图片文件暂不可用")
+      }
+      PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+        guard status == .authorized || status == .limited else {
+          reply(nil, "请在系统设置中允许访问相册以保存图片")
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
+        }) { success, error in
+          if success {
+            reply("ok", nil)
+          } else {
+            reply(nil, error?.localizedDescription ?? "保存图片失败")
+          }
+        }
       }
     } catch {
       reply(nil, error.localizedDescription)

@@ -1,7 +1,8 @@
 import React from 'react';
-import {Image, Modal} from 'react-native';
+import {Image, Modal, ScrollView, Text} from 'react-native';
 import {act, create} from 'react-test-renderer';
 import Native from '../specs/NativeFerry';
+import {ChatBubble, UserBubble} from '../src/ChatBubble';
 import {Timeline} from '../src/Conversation';
 import {ImageViewer, MediaThumb} from '../src/ImageViewer';
 import {MessageActions} from '../src/MessageMenu';
@@ -29,6 +30,7 @@ jest.mock('../specs/NativeFerry', () => ({
     async (id, mime) => `file:///tmp/cache/${id}.${mime === 'image/png' ? 'png' : 'jpg'}`,
   ),
   shareMedia: jest.fn(async () => true),
+  saveToPhotos: jest.fn(async () => true),
   store: jest.fn(async () => true),
 }));
 jest.mock('../src/NavStack', () => ({useReduceMotion: jest.fn()}));
@@ -142,7 +144,18 @@ test('imageGeneration renders inline thumbnail, caches via Native.cacheMedia, an
     expect(thumbImages.length).toBe(1);
     expect(thumbImages[0].props.source.uri).toContain(`${mac}_${media.id}_thumb.png`);
 
-    // Tapping the thumbnail opens ImageViewer, fetches full resolution, and shares cleanly
+    // Image messages have no outer bubble and no prompt text
+    expect(screen.root.findAllByType(ChatBubble)).toHaveLength(0);
+    expect(screen.root.findAllByType(UserBubble)).toHaveLength(0);
+    const allCardText = screen.root
+      .findAllByType(Text)
+      .map((n) => n.props.children)
+      .flat()
+      .join(' ');
+    expect(allCardText).not.toContain('提示词');
+    expect(allCardText).not.toContain('Prompt');
+
+    // Tapping the thumbnail opens ImageViewer, fetches full resolution, saves to Photos, and shares cleanly
     const thumbBtn = screen.root
       .findAllByProps({testID: 'media.thumb.' + media.id})
       .find((n) => typeof n.props.onPress === 'function');
@@ -153,6 +166,25 @@ test('imageGeneration renders inline thumbnail, caches via Native.cacheMedia, an
       mediaId: media.id,
       variant: 'full',
     });
+    const viewerText = screen.root
+      .findAllByType(Text)
+      .map((n) => n.props.children)
+      .flat()
+      .join(' ');
+    expect(viewerText).not.toContain('提示词');
+    expect(viewerText).not.toContain('Prompt');
+
+    const saveBtn = screen.root
+      .findAllByProps({testID: 'viewer.save'})
+      .find((n) => typeof n.props.onPress === 'function');
+    await act(async () => {
+      await saveBtn.props.onPress();
+    });
+    expect(Native.saveToPhotos).toHaveBeenCalledWith(
+      expect.stringContaining(`${mac}_${media.id}_full.png`),
+    );
+    expect(screen.root.findAllByProps({testID: 'viewer.saved'}).length).toBeGreaterThan(0);
+
     const shareBtn = screen.root
       .findAllByProps({testID: 'viewer.share'})
       .find((n) => typeof n.props.onPress === 'function');
@@ -252,5 +284,81 @@ test('MediaThumb press measures source rect, opens ImageViewer, and viewer.close
   } finally {
     await act(async () => screen?.unmount());
     jest.useRealTimers();
+  }
+});
+
+test('Timeline auto-loads earlier messages on scroll to top with spinner and no manual button', async () => {
+  const older = jest.fn();
+  let screen;
+  const turn = {
+    id: 't1',
+    items: [{id: 'u1', type: 'userMessage', text: 'hello'}],
+  };
+  try {
+    await act(async () => {
+      screen = create(
+        <Timeline
+          mac="m1"
+          storageKey="auto-older-test"
+          focused
+          canLoad
+          loadingOlder={false}
+          activity=""
+          older={older}
+          requests={null}
+          turns={[turn]}
+        />,
+      );
+    });
+    const textBefore = screen.root
+      .findAllByType(Text)
+      .map((n) => n.props.children)
+      .flat()
+      .join(' ');
+    expect(textBefore).not.toContain('加载更早消息');
+    expect(textBefore).not.toContain('Load Earlier Messages');
+    expect(screen.root.findAllByProps({testID: 'chat.loadingOlder'})).toHaveLength(0);
+
+    const scroll = screen.root.findByType(ScrollView);
+    const scrollEvent = {
+      nativeEvent: {
+        contentOffset: {x: 0, y: 12},
+        contentSize: {width: 390, height: 1200},
+        layoutMeasurement: {width: 390, height: 600},
+      },
+    };
+    // Programmatic scroll before user drag should not fire older()
+    await act(async () => {
+      scroll.props.onScroll(scrollEvent);
+    });
+    expect(older).not.toHaveBeenCalled();
+
+    // User drags to top -> triggers older() once
+    await act(async () => {
+      scroll.props.onScrollBeginDrag();
+      scroll.props.onScroll(scrollEvent);
+      scroll.props.onScroll(scrollEvent);
+    });
+    expect(older).toHaveBeenCalledTimes(1);
+
+    // While loadingOlder=true, top spinner renders
+    await act(async () => {
+      screen.update(
+        <Timeline
+          mac="m1"
+          storageKey="auto-older-test"
+          focused
+          canLoad
+          loadingOlder
+          activity=""
+          older={older}
+          requests={null}
+          turns={[turn]}
+        />,
+      );
+    });
+    expect(screen.root.findAllByProps({testID: 'chat.loadingOlder'}).length).toBeGreaterThan(0);
+  } finally {
+    await act(async () => screen?.unmount());
   }
 });

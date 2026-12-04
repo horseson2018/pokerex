@@ -22,6 +22,7 @@ export interface Spec extends TurboModule {
   markdown(text: string): Promise<string>;
   cacheMedia(id: string, mime: string, base64: string): Promise<string>;
   shareMedia(filePath: string): Promise<boolean>;
+  saveToPhotos(filePath: string): Promise<boolean>;
   copy(text: string): void;
   uuid(): string;
 }

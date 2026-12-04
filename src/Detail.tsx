@@ -720,10 +720,12 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   );
   const chatHit = chatHits[clampHit(hitCursor, chatHits.length)];
   const streaming = writeReady('chat') && chat?.preview?.text.trim() ? chat.preview : undefined;
+  const [loadingOlderState, setLoadingOlderState] = useState(false);
   async function older() {
     if (!c || !writeReady('chat') || end || loadingOlder.current) return;
     const requested = page.current;
     loadingOlder.current = true;
+    setLoadingOlderState(true);
     try {
       const r = await phone.rpc<{turns: Turn[]; cursor: string | null}>(
         mac,
@@ -753,6 +755,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       if (alive.current && phone.matches(mac, t, c)) setError(err(e));
     } finally {
       loadingOlder.current = false;
+      if (alive.current) setLoadingOlderState(false);
     }
   }
   const gate = useRef(false);
@@ -1504,6 +1507,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                     ),
                   }}
                   older={older}
+                  loadingOlder={loadingOlderState}
                   focused={focused && mode === '会话'}
                   canLoad={(pane.mode === 'live' || !!pane.manual) && !end && displayed.length > 0}
                   requests={

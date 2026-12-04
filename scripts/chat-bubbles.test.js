@@ -509,15 +509,23 @@ test('LocalBubble with images renders thumbnails without image count captions in
         syncLanguage(lang);
         screen = create(render({text: '', images: ['p1']}));
       });
-      const singleImages = hostWithID(screen, 'chat.bubble.user')[0].findAllByType(Image);
+      expect(hostWithID(screen, 'chat.bubble.user')).toHaveLength(0);
+      const singleImages = screen.root.findAllByType(Image);
       expect(singleImages).toHaveLength(1);
       expect(singleImages[0].props.accessibilityLabel).toBe('one.png');
       expect(singleImages[0].props.source).toEqual({uri: 'data:image/png;base64,AAA'});
-      expect(bubbleTexts(screen)).toEqual([]);
-      for (const label of forbidden) expect(bubbleTexts(screen)).not.toContain(label);
+      const singleAllTexts = screen.root
+        .findAllByType(Text)
+        .map((node) =>
+          Array.isArray(node.props.children)
+            ? node.props.children.join('')
+            : String(node.props.children),
+        );
+      for (const label of forbidden) expect(singleAllTexts).not.toContain(label);
 
       await act(async () => screen.update(render({text: 'check these', images: ['p1', 'p2']})));
-      const multiImages = hostWithID(screen, 'chat.bubble.user')[0].findAllByType(Image);
+      expect(hostWithID(screen, 'chat.bubble.user')[0].findAllByType(Image)).toHaveLength(0);
+      const multiImages = screen.root.findAllByType(Image);
       expect(multiImages).toHaveLength(2);
       expect(multiImages.map((img) => img.props.accessibilityLabel)).toEqual([
         'one.png',

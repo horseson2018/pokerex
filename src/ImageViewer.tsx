@@ -351,8 +351,10 @@ export function ImageViewer({
   useI18n();
   const reduced = useReduceMotion();
   const {width: screenW, height: screenH} = useWindowDimensions();
-  const [promptOpen, setPromptOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const renderedMedia = media;
   const mediaId = renderedMedia?.id;
@@ -389,8 +391,6 @@ export function ImageViewer({
 
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
-  const promptOpenRef = useRef(promptOpen);
-  promptOpenRef.current = promptOpen;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const mediaRef = useRef(renderedMedia);
@@ -415,12 +415,20 @@ export function ImageViewer({
     return () => {
       mountedRef.current = false;
       sessionRef.current += 1;
+      if (savedTimerRef.current) {
+        clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = null;
+      }
       stopAnimations();
     };
   }, [stopAnimations]);
 
   useEffect(() => {
-    setPromptOpen(false);
+    setSaved(false);
+    if (savedTimerRef.current) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
     if (!renderedMedia || renderedMedia.id.startsWith('pending_')) return;
     phone.loadMedia(mac, renderedMedia.id, 'full').catch(() => {});
   }, [mac, renderedMedia]);
@@ -761,7 +769,6 @@ export function ImageViewer({
         onMoveShouldSetPanResponderCapture: (_, gesture) =>
           !closingRef.current &&
           zoomScaleRef.current <= 1.02 &&
-          !promptOpenRef.current &&
           gesture.numberActiveTouches === 1 &&
           gesture.dy > 8 &&
           Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
@@ -813,6 +820,29 @@ export function ImageViewer({
       springBack,
     ],
   );
+
+  async function saveToPhotos() {
+    if (!renderedMedia || saving) return;
+    setSaving(true);
+    try {
+      const targetUri =
+        fullUri ?? (await phone.loadMedia(mac, renderedMedia.id, 'full')) ?? thumbUri;
+      if (!targetUri) throw Error(t('mediaFileUnavailable'));
+      await Native.saveToPhotos(targetUri);
+      if (!mountedRef.current) return;
+      haptic('medium');
+      setSaved(true);
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => {
+        savedTimerRef.current = null;
+        if (mountedRef.current) setSaved(false);
+      }, 1800);
+    } catch (e) {
+      phone.report(e);
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  }
 
   async function share() {
     if (!renderedMedia || sharing) return;
@@ -900,6 +930,15 @@ export function ImageViewer({
                 <IconButton
                   size={34}
                   darkSurface
+                  id="viewer.save"
+                  icon={saved ? 'checkmark' : 'square.and.arrow.down'}
+                  label={t(saved ? 'savedToPhotos' : 'saveToPhotos')}
+                  disabled={saving || !uri}
+                  onPress={saveToPhotos}
+                />
+                <IconButton
+                  size={34}
+                  darkSurface
                   id="viewer.share"
                   icon="square.and.arrow.up"
                   label={t('saveOrShare')}
@@ -921,43 +960,22 @@ export function ImageViewer({
           {!fullUri && !!thumbUri && (
             <Animated.View
               pointerEvents="none"
-              style={[
-                styles.loadingBadge,
-                !!renderedMedia.prompt && styles.loadingBadgeWithPrompt,
-                {opacity: chromeOpacity},
-              ]}
+              style={[styles.loadingBadge, {opacity: chromeOpacity}]}
             >
               <ActivityIndicator size="small" color="#FFFFFF" />
             </Animated.View>
           )}
 
-          {!!renderedMedia.prompt && (
+          {saved && (
             <SafeAreaView
-              pointerEvents="box-none"
+              pointerEvents="none"
               edges={['bottom', 'left', 'right']}
-              style={styles.promptOverlay}
+              style={styles.savedOverlay}
             >
-              <Animated.View style={[styles.promptBar, {opacity: chromeOpacity}]}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setPromptOpen((v) => !v)}
-                  style={styles.promptToggle}
-                >
-                  <Text style={styles.promptTitle}>{t('imagePrompt')}</Text>
-                  <SymbolIcon
-                    name={promptOpen ? 'chevron.down' : 'chevron.up'}
-                    size={11}
-                    color="#AEAEB2"
-                  />
-                </Pressable>
-                {promptOpen && (
-                  <ScrollView style={styles.promptScroll}>
-                    <Text selectable style={styles.promptBody}>
-                      {renderedMedia.prompt}
-                    </Text>
-                  </ScrollView>
-                )}
-              </Animated.View>
+              <View testID="viewer.saved" style={styles.savedToast}>
+                <SymbolIcon name="checkmark.circle.fill" size={16} color="#FFFFFF" />
+                <Text style={styles.savedToastText}>{t('savedToPhotos')}</Text>
+              </View>
             </SafeAreaView>
           )}
         </View>
@@ -1076,40 +1094,27 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 8,
   },
-  loadingBadgeWithPrompt: {
-    bottom: 84,
-  },
-  promptOverlay: {
+  savedOverlay: {
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 0,
+    bottom: 24,
+    alignItems: 'center',
   },
-  promptBar: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.14)',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: 'rgba(18,18,20,0.9)',
-  },
-  promptToggle: {
+  savedToast: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 28,
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 20,
+    backgroundColor: 'rgba(28,28,30,0.88)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.16)',
   },
-  promptTitle: {
-    color: '#D1D1D6',
+  savedToastText: {
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '600',
-  },
-  promptScroll: {
-    maxHeight: 140,
-    marginTop: 6,
-  },
-  promptBody: {
-    color: '#AEAEB2',
-    fontSize: 12,
-    lineHeight: 18,
   },
 });

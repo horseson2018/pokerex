@@ -33,24 +33,26 @@ export function LocalBubble({
   });
   return (
     <View style={styles.local}>
-      <UserBubble menu={menu} position={position} enter>
-        {photos.length > 0 && (
-          <View style={styles.photos}>
-            {photos.map(({id, photo}) => (
-              <Image
-                key={id}
-                accessibilityLabel={photo.name}
-                style={styles.photo}
-                source={{uri: 'data:' + photo.mime + ';base64,' + photo.base64}}
-              />
-            ))}
-          </View>
-        )}
-        {!!m.text && <Text style={[s.text, {color: palette.chatUserInk}]}>{m.text}</Text>}
-        {!m.text && m.images.length > 0 && photos.length === 0 && (
-          <Text style={[s.text, {color: palette.chatUserInk}]}>[{t('photo')}]</Text>
-        )}
-      </UserBubble>
+      {photos.length > 0 && (
+        <View style={styles.photos}>
+          {photos.map(({id, photo}) => (
+            <Image
+              key={id}
+              accessibilityLabel={photo.name}
+              style={styles.photo}
+              source={{uri: 'data:' + photo.mime + ';base64,' + photo.base64}}
+            />
+          ))}
+        </View>
+      )}
+      {(!!m.text || (m.images.length > 0 && photos.length === 0)) && (
+        <UserBubble menu={menu} position={position} enter>
+          {!!m.text && <Text style={[s.text, {color: palette.chatUserInk}]}>{m.text}</Text>}
+          {!m.text && m.images.length > 0 && photos.length === 0 && (
+            <Text style={[s.text, {color: palette.chatUserInk}]}>[{t('photo')}]</Text>
+          )}
+        </UserBubble>
+      )}
       {m.status === 'failed' ? (
         <>
           <Text accessibilityLiveRegion="polite" style={[styles.meta, {color: palette.danger}]}>
@@ -159,8 +161,14 @@ export function ThinkingIndicator({since}: {since?: number}) {
 const styles = StyleSheet.create({
   local: {alignItems: 'flex-end', gap: 4},
   actions: {maxWidth: '84%', justifyContent: 'flex-end'},
-  photos: {flexDirection: 'row', flexWrap: 'wrap', gap: 4},
-  photo: {width: 48, height: 48, borderRadius: 8},
+  photos: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+    maxWidth: '84%',
+  },
+  photo: {width: 92, height: 92, borderRadius: 10},
   meta: {fontSize: 12, maxWidth: '84%', textAlign: 'right'},
   thinking: {height: 32, flexDirection: 'row', alignItems: 'center', gap: 8},
   matrix: {width: matrixSize, height: matrixSize},

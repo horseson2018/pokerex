@@ -1,6 +1,7 @@
 import {dictionaries, getLocale, localizeError, localizeMessage, t, useI18n} from './i18n';
 import React, {createContext, memo, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  ActivityIndicator,
   Linking,
   Pressable,
   ScrollView,
@@ -8,6 +9,8 @@ import {
   Text,
   View,
   type GestureResponderEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import Native from '../specs/NativeFerry';
 import type {RowBox} from './reading';
@@ -544,16 +547,35 @@ function UserText({text, active = false}: {text: string; active?: boolean}) {
   );
 }
 
+function stripImagePlaceholders(text: string, images: MediaRef[]): string {
+  if (!text.trim() || !images.length) return text;
+  const names = new Set(images.map((img) => img.name.toLowerCase()));
+  const kept = text
+    .split(/\r?\n/)
+    .filter((raw) => {
+      const line = raw.trim();
+      if (!line) return true;
+      if (line === '[图片]') return false;
+      if (line.startsWith('[图片] ')) {
+        const rest = line.slice('[图片] '.length).trim().toLowerCase();
+        if (!rest || names.has(rest)) return false;
+      }
+      return true;
+    })
+    .join('\n')
+    .trim();
+  return kept;
+}
+
 function GeneratedImageCard({item, enter}: {item: Item; enter: boolean}) {
   useI18n();
   const {palette} = useTheme();
   const {mac, openImage} = useContext(MessageActions);
-  const [promptOpen, setPromptOpen] = useState(false);
   const images = item.images ?? [];
   const failed = item.status === 'failed' || (!!item.output && !images.length);
-  return (
-    <ChatBubble side="assistant" enter={enter}>
-      {failed ? (
+  if (failed) {
+    return (
+      <ChatBubble side="assistant" enter={enter}>
         <View style={styles.mediaGallery}>
           <Text style={[s.label, {color: palette.ink}]}>{t('imageGenFailed')}</Text>
           {!!item.output && (
@@ -562,42 +584,20 @@ function GeneratedImageCard({item, enter}: {item: Item; enter: boolean}) {
             </Text>
           )}
         </View>
-      ) : (
-        <View style={styles.mediaGallery}>
-          {images.map((img) => (
-            <MediaThumb
-              key={img.id}
-              mac={mac}
-              media={img}
-              onPress={
-                openImage && !img.id.startsWith('pending_') ? () => openImage(img) : undefined
-              }
-            />
-          ))}
-          {!!item.text && (
-            <View>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setPromptOpen((v) => !v)}
-                style={styles.promptLink}
-              >
-                <Text style={[styles.caption, {color: palette.secondary}]}>{t('imagePrompt')}</Text>
-                <SymbolIcon
-                  name={promptOpen ? 'chevron.down' : 'chevron.right'}
-                  size={9}
-                  color={palette.muted}
-                />
-              </Pressable>
-              {promptOpen && (
-                <Text selectable style={[styles.caption, {color: palette.secondary, marginTop: 4}]}>
-                  {item.text}
-                </Text>
-              )}
-            </View>
-          )}
-        </View>
-      )}
-    </ChatBubble>
+      </ChatBubble>
+    );
+  }
+  return (
+    <View style={styles.standaloneMediaLeft}>
+      {images.map((img) => (
+        <MediaThumb
+          key={img.id}
+          mac={mac}
+          media={img}
+          onPress={openImage && !img.id.startsWith('pending_') ? () => openImage(img) : undefined}
+        />
+      ))}
+    </View>
   );
 }
 
@@ -615,61 +615,81 @@ const ChatItem = memo(
   }) {
     useI18n();
     const {mac, macHost, openImage} = useContext(MessageActions);
+    const hasImages = !!item.images?.length;
     const text =
-      item.type === 'localImage' && !item.text?.includes('[图片]')
+      item.type === 'localImage' && !hasImages && !item.text?.includes('[图片]')
         ? ['[图片]', item.text].filter(Boolean).join(' ')
         : item.text ?? '';
     const menu = useMessageMenu(text, isAssistant(item) ? 'left' : 'right');
     if (isGeneratedImage(item)) return <GeneratedImageCard item={item} enter={enter} />;
-    if (isAssistant(item))
-      return (
-        <ChatBubble side="assistant" enter={enter} backgroundMenu={menu}>
-          {!!text.trim() && (
-            <Markdown
-              text={text}
-              menu={menu}
-              imageLinks={item.imageLinks}
-              openImage={openImage}
-              active={active}
-            />
-          )}
-          {!!item.images?.length && (
-            <View style={styles.mediaGallery}>
-              {item.images.map((img) => (
-                <MediaThumb
-                  key={img.id}
-                  mac={mac}
-                  media={img}
-                  onPress={openImage ? () => openImage(img) : undefined}
-                />
-              ))}
-            </View>
-          )}
-          {extractPreviewUrls(text, macHost).map((url) => (
-            <Button
-              compact
-              key={url}
-              label={t('previewUrl', {url})}
-              onPress={() => Linking.openURL(url).catch((e) => phone.report(e))}
+    if (isAssistant(item)) {
+      const previewUrls = extractPreviewUrls(text, macHost);
+      const hasBubbleBody = !!text.trim() || previewUrls.length > 0;
+      const gallery = hasImages ? (
+        <View style={styles.standaloneMediaLeft}>
+          {item.images!.map((img) => (
+            <MediaThumb
+              key={img.id}
+              mac={mac}
+              media={img}
+              onPress={openImage ? () => openImage(img) : undefined}
             />
           ))}
-        </ChatBubble>
-      );
-    return (
-      <UserBubble menu={menu} position={position}>
-        {!!item.images?.length && (
-          <View style={styles.mediaStrip}>
-            {item.images.map((img) => (
-              <MediaThumb
-                key={img.id}
-                mac={mac}
-                media={img}
+        </View>
+      ) : null;
+      if (!hasBubbleBody) return gallery;
+      return (
+        <View style={styles.standaloneGroupLeft}>
+          <ChatBubble side="assistant" enter={enter} backgroundMenu={menu}>
+            {!!text.trim() && (
+              <Markdown
+                text={text}
+                menu={menu}
+                imageLinks={item.imageLinks}
+                openImage={openImage}
+                active={active}
+              />
+            )}
+            {previewUrls.map((url) => (
+              <Button
                 compact
-                onPress={openImage ? () => openImage(img) : undefined}
+                key={url}
+                label={t('previewUrl', {url})}
+                onPress={() => Linking.openURL(url).catch((e) => phone.report(e))}
               />
             ))}
-          </View>
-        )}
+          </ChatBubble>
+          {gallery}
+        </View>
+      );
+    }
+    if (hasImages) {
+      const captionText = stripImagePlaceholders(text, item.images!);
+      const strip = (
+        <View style={styles.standaloneMediaRight}>
+          {item.images!.map((img) => (
+            <MediaThumb
+              key={img.id}
+              mac={mac}
+              media={img}
+              compact
+              onPress={openImage ? () => openImage(img) : undefined}
+            />
+          ))}
+        </View>
+      );
+      if (!captionText) return strip;
+      return (
+        <View style={styles.standaloneGroupRight}>
+          {strip}
+          <UserBubble menu={menu} position={position}>
+            <UserText text={captionText} active={active} />
+          </UserBubble>
+        </View>
+      );
+    }
+    return (
+      <UserBubble menu={menu} position={position}>
         <UserText text={text} active={active} />
       </UserBubble>
     );
@@ -1004,6 +1024,7 @@ export function Timeline({
   activity,
   older,
   canLoad,
+  loadingOlder = false,
   focused,
   requests,
   pending,
@@ -1020,6 +1041,7 @@ export function Timeline({
   activity: string;
   older: () => void;
   canLoad: boolean;
+  loadingOlder?: boolean;
   focused: boolean;
   requests: React.ReactNode;
   pending?: {
@@ -1034,7 +1056,35 @@ export function Timeline({
   children?: React.ReactNode;
 }) {
   useI18n();
+  const {palette} = useTheme();
   const reduced = useReduceMotion();
+  const userScrolledRef = useRef(false);
+  const olderRequestedRef = useRef(false);
+  useEffect(() => {
+    userScrolledRef.current = false;
+    olderRequestedRef.current = false;
+  }, [storageKey]);
+  useEffect(() => {
+    if (!loadingOlder) olderRequestedRef.current = false;
+  }, [loadingOlder, turns.length]);
+  const maybeLoadOlder = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = e.nativeEvent.contentOffset.y;
+    if (y > 120) {
+      olderRequestedRef.current = false;
+      return;
+    }
+    if (
+      userScrolledRef.current &&
+      focused &&
+      canLoad &&
+      !loadingOlder &&
+      !olderRequestedRef.current &&
+      y <= 72
+    ) {
+      olderRequestedRef.current = true;
+      older();
+    }
+  };
   const rows = useMemo(
     () => turns.filter((turn) => turn.items.some(isVisibleItem) || turn.diff || turn.error),
     [turns],
@@ -1081,16 +1131,32 @@ export function Timeline({
             scrollEventThrottle={16}
             maintainVisibleContentPosition={{minIndexForVisible: 1}}
             onLayout={reading.restore}
-            onScrollBeginDrag={reading.begin}
-            onScroll={reading.observe}
-            onScrollEndDrag={reading.end}
+            onScrollBeginDrag={() => {
+              userScrolledRef.current = true;
+              reading.begin();
+            }}
+            onScroll={(e) => {
+              reading.observe(e);
+              maybeLoadOlder(e);
+            }}
+            onScrollEndDrag={(e) => {
+              reading.end(e);
+              maybeLoadOlder(e);
+            }}
             onMomentumScrollBegin={reading.begin}
-            onMomentumScrollEnd={reading.end}
+            onMomentumScrollEnd={(e) => {
+              reading.end(e);
+              maybeLoadOlder(e);
+            }}
             onContentSizeChange={reading.restore}
             contentContainerStyle={styles.timelineContent}
           >
             <View collapsable={false}>
-              {canLoad && <Button label={t('loadEarlierMessages')} onPress={older} />}
+              {loadingOlder && (
+                <View testID="chat.loadingOlder" style={styles.olderSpinner}>
+                  <ActivityIndicator size="small" color={palette.secondary} />
+                </View>
+              )}
             </View>
             {rows.map((turn, i) => (
               <TurnRow
@@ -1105,14 +1171,16 @@ export function Timeline({
                     ? joinsPending
                     : !timeLabels[i + 1] && isUser(rows[i + 1].items.find(isVisibleItem)))
                 }
-                spaced={i > 0 || canLoad}
+                spaced={i > 0 || loadingOlder}
                 enteringId={enteringReply?.turn === turn.id ? enteringReply.id : undefined}
                 highlighted={focusTurn === turn.id}
                 revealAnchor={focusTurn === turn.id ? activeAnchor : undefined}
               />
             ))}
             {requests && (
-              <View style={[styles.requests, (rows.length > 0 || canLoad) && styles.messageGap]}>
+              <View
+                style={[styles.requests, (rows.length > 0 || loadingOlder) && styles.messageGap]}
+              >
                 {requests}
               </View>
             )}
@@ -1122,7 +1190,7 @@ export function Timeline({
                 style={
                   i > 0 || joinsPending
                     ? styles.tightGap
-                    : (rows.length > 0 || !!requests || canLoad) && styles.messageGap
+                    : (rows.length > 0 || !!requests || loadingOlder) && styles.messageGap
                 }
               >
                 {pending.render(
@@ -1241,5 +1309,24 @@ const styles = StyleSheet.create({
   choices: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8},
   mediaGallery: {gap: 8, marginTop: 4},
   mediaStrip: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4},
-  promptLink: {flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 2},
+  standaloneGroupLeft: {gap: 6, alignItems: 'flex-start'},
+  standaloneGroupRight: {gap: 6, alignItems: 'flex-end'},
+  standaloneMediaLeft: {
+    alignSelf: 'flex-start',
+    maxWidth: '84%',
+    gap: 8,
+  },
+  standaloneMediaRight: {
+    alignSelf: 'flex-end',
+    maxWidth: '84%',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
+  olderSpinner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+  },
 });

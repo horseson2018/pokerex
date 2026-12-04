@@ -80,6 +80,9 @@ static void (^completion(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock r
     [self->_core shareMedia:filePath reply:completion(resolve,reject,YES)];
   });
 }
+- (void)saveToPhotos:(NSString *)filePath resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+  [_core saveToPhotos:filePath reply:completion(resolve,reject,YES)];
+}
 - (void)copy:(NSString *)text { [_core copyText:text]; }
 - (NSString *)uuid { return [NSUUID UUID].UUIDString; }
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(const facebook::react::ObjCTurboModule::InitParams &)params {

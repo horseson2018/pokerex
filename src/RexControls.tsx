@@ -27,9 +27,8 @@ export function stepFontScale(scale: number, delta: -1 | 1): number {
   return FONT_SCALES[nextIndex];
 }
 
-export function pushLineHistory(entries: readonly string[], submitted: string): string[] {
-  if (!submitted.trim()) return [...entries];
-  if (entries[entries.length - 1] === submitted) return [...entries];
+export function pushLineHistory(entries: readonly string[], submitted: string): readonly string[] {
+  if (!submitted.trim() || entries[entries.length - 1] === submitted) return entries;
   return [...entries, submitted].slice(-MAX_LINE_HISTORY);
 }
 
@@ -155,10 +154,11 @@ export function TerminalControls({
     [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [picking, setPicking] = useState(false);
-  const [historyCursor, setHistoryCursor] = useState(history.length);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [savedDraft, setSavedDraft] = useState('');
+  const historyCursor = historyIndex ?? history.length;
   useEffect(() => {
-    setHistoryCursor(history.length);
+    setHistoryIndex(null);
   }, [history.length]);
   const lock = useRef(false);
   const canSend = (!!text || attachments.length > 0) && ready && !sending && !picking;
@@ -173,7 +173,7 @@ export function TerminalControls({
     const stepped = navigateLineHistory(history, historyCursor, text, savedDraft, direction);
     if (!stepped) return;
     haptic('selection');
-    setHistoryCursor(stepped.cursor);
+    setHistoryIndex(stepped.cursor === history.length ? null : stepped.cursor);
     setSavedDraft(stepped.savedDraft);
     setText(stepped.text);
   }
@@ -212,6 +212,7 @@ export function TerminalControls({
       );
       if (submitted.trim()) onRecordHistory?.(submitted);
       setText('');
+      setHistoryIndex(null);
       setSavedDraft('');
       setAttachments([]);
       haptic('light');
@@ -405,7 +406,7 @@ export function TerminalControls({
             editable={!sending}
             onChangeText={(next) => {
               setText(next);
-              setHistoryCursor(history.length);
+              setHistoryIndex(null);
               setSavedDraft(next);
             }}
             accessibilityLabel={t('terminalLineInput')}

@@ -1,7 +1,8 @@
 import {useI18n} from './i18n';
 import {createContext, useContext} from 'react';
-import {ActionSheetIOS} from 'react-native';
+import type {GestureResponderEvent} from 'react-native';
 import Native from '../specs/NativeFerry';
+import {anchorFromEvent, contextMenu, type ContextMenuItem} from './ContextMenu';
 import {haptic} from './theme';
 import type {MediaRef} from './types';
 
@@ -12,11 +13,12 @@ export const MessageActions = createContext<{
   terminal?: () => void;
   openImage?: (media: MediaRef) => void;
 }>({macHost: ''});
-export function useMessageMenu(text: string) {
+export function useMessageMenu(text: string, align: 'left' | 'right' = 'left') {
   const {t} = useI18n();
   const {quote, terminal} = useContext(MessageActions);
-  return async () => {
-    haptic('light');
+  return async (event?: GestureResponderEvent) => {
+    const anchor = anchorFromEvent(event, align);
+    haptic('medium');
     let code = '';
     if (/[~\x60]{3}|^ {4}/m.test(text)) {
       try {
@@ -27,19 +29,38 @@ export function useMessageMenu(text: string) {
           .join('\n\n');
       } catch {}
     }
-    const actions = [
-      {label: t('copyFullText'), run: () => Native.copy(text)},
-      {label: t('quoteReply'), run: quote ? () => quote(text) : undefined},
-      ...(code ? [{label: t('copyCodeBlock'), run: () => Native.copy(code)}] : []),
-      {label: t('switchToTerminal'), run: terminal},
-    ];
-    ActionSheetIOS.showActionSheetWithOptions(
+    const items: ContextMenuItem[] = [
       {
-        options: [...actions.map((a) => a.label), t('cancel')],
-        cancelButtonIndex: actions.length,
-        disabledButtonIndices: actions.flatMap((a, i) => (a.run ? [] : [i])),
+        id: 'copy',
+        label: t('copyFullText'),
+        icon: 'doc.on.doc',
+        onPress: () => Native.copy(text),
       },
-      (index) => actions[index]?.run?.(),
-    );
+      {
+        id: 'quote',
+        label: t('quoteReply'),
+        icon: 'arrowshape.turn.up.left',
+        disabled: !quote,
+        onPress: quote ? () => quote(text) : undefined,
+      },
+      ...(code
+        ? [
+            {
+              id: 'copyCode',
+              label: t('copyCodeBlock'),
+              icon: 'chevron.left.forwardslash.chevron.right',
+              onPress: () => Native.copy(code),
+            },
+          ]
+        : []),
+      {
+        id: 'terminal',
+        label: t('switchToTerminal'),
+        icon: 'terminal',
+        disabled: !terminal,
+        onPress: terminal,
+      },
+    ];
+    contextMenu.open({anchor, items});
   };
 }

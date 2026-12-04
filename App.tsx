@@ -15,6 +15,7 @@ import type {Location} from './src/types';
 import {Create, Diagnostics, Home, Pair, Panes, Sessions, type Nav, type Route} from './src/Pages';
 import {DetailPage, NoticePage, type HeaderOptions} from './src/Detail';
 import {Button, IconButton, Loading, s} from './src/ui';
+import {ContextMenuHost} from './src/ContextMenu';
 import {NavStack, useReduceMotion} from './src/NavStack';
 import {useTheme} from './src/theme';
 
@@ -379,6 +380,7 @@ function Root() {
         barStyle={dark || terminalSurface ? 'light-content' : 'dark-content'}
       />
       {diagnostics && <Diagnostics close={() => setDiagnostics(false)} />}
+      <ContextMenuHost />
       <KeyboardAvoidingView behavior="padding" style={s.grow}>
         {initialized && restored ? (
           <NavStack stack={stack} renderItem={renderItem} keyExtractor={entryKey} onPop={back} />

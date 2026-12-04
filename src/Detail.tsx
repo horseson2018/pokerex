@@ -68,6 +68,7 @@ import {
 import {ImageTray, uploadAttachments, type AttachmentUpdate} from './ImageTray';
 import {ImageViewer} from './ImageViewer';
 import {confirmDeletePane, openPane, type Nav} from './Pages';
+import {anchorFromEvent} from './ContextMenu';
 import {AgentLink} from './AgentLink';
 import {DetailSwitch} from './DetailSwitch';
 
@@ -1162,18 +1163,24 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             selected={pane.id}
             darkSurface={darkSurface}
             choices={sameTab.map((p) => ({id: p.id, label: p.name, panes: [p]}))}
-            onLongPress={(block) => {
+            onLongPress={(block, event) => {
               const target = sameTab.find((v) => v.id === block);
               if (target)
-                confirmDeletePane(mac, loc.session, target, () => {
-                  if (!alive.current || target.id !== pane.id) return;
-                  const updated = phone.session(mac, loc.session)?.blocks ?? [];
-                  const sibling = updated.find(
-                    (v) => v.window === pane.window && v.id !== target.id,
-                  );
-                  if (sibling) selectPane(sibling);
-                  else nav({page: 'panes', mac, session: loc.session}, true);
-                });
+                confirmDeletePane(
+                  mac,
+                  loc.session,
+                  target,
+                  () => {
+                    if (!alive.current || target.id !== pane.id) return;
+                    const updated = phone.session(mac, loc.session)?.blocks ?? [];
+                    const sibling = updated.find(
+                      (v) => v.window === pane.window && v.id !== target.id,
+                    );
+                    if (sibling) selectPane(sibling);
+                    else nav({page: 'panes', mac, session: loc.session}, true);
+                  },
+                  anchorFromEvent(event),
+                );
             }}
             onAdd={() => setAddingPane(true)}
             addLabel={translateText('newPanel')}
@@ -1221,17 +1228,23 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                         haptic('selection');
                         selectPane(p);
                       }}
-                      long={() =>
-                        confirmDeletePane(mac, session.id, p, () => {
-                          if (!alive.current || p.id !== pane.id) return;
-                          setSwitcher(false);
-                          const updated = phone.session(mac, session.id)?.blocks ?? [];
-                          const sibling = updated.find(
-                            (v) => v.window === pane.window && v.id !== p.id,
-                          );
-                          if (sibling) selectPane(sibling);
-                          else nav({page: 'panes', mac, session: session.id}, true);
-                        })
+                      long={(event) =>
+                        confirmDeletePane(
+                          mac,
+                          session.id,
+                          p,
+                          () => {
+                            if (!alive.current || p.id !== pane.id) return;
+                            setSwitcher(false);
+                            const updated = phone.session(mac, session.id)?.blocks ?? [];
+                            const sibling = updated.find(
+                              (v) => v.window === pane.window && v.id !== p.id,
+                            );
+                            if (sibling) selectPane(sibling);
+                            else nav({page: 'panes', mac, session: session.id}, true);
+                          },
+                          anchorFromEvent(event),
+                        )
                       }
                     />
                   ))}

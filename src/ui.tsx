@@ -14,6 +14,7 @@ import {
   UIManager,
   View,
   type DimensionValue,
+  type GestureResponderEvent,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
@@ -346,7 +347,7 @@ export function Row({
   time?: string;
   unread?: boolean;
   action: () => void;
-  long?: () => void;
+  long?: (event: GestureResponderEvent) => void;
   id?: string;
   warn?: boolean;
   grouped?: boolean;
@@ -388,6 +389,7 @@ export function Row({
             : warn && !grouped
             ? palette.warnBg
             : palette.card,
+          transform: pressed && long ? [{scale: 0.988}] : undefined,
         },
       ]}
     >

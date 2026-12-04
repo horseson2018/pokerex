@@ -1,7 +1,8 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
-import {ActionSheetIOS, Animated, Linking, StyleSheet, Text} from 'react-native';
+import {Animated, Linking, StyleSheet, Text} from 'react-native';
 import Native from '../specs/NativeFerry';
+import {contextMenu} from '../src/ContextMenu';
 import {ChatBubble, ChatReduceMotion} from '../src/ChatBubble';
 import {replyIdentities, StreamReply, Timeline} from '../src/Conversation';
 import {syncLanguage} from '../src/i18n';
@@ -308,7 +309,7 @@ test('reply presses release for a code swipe and leave code long press and markd
       {id: 2, kind: 'code', depth: 0, language: 'sh', body: code},
     ]),
   );
-  const sheet = jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation(noop);
+  const openMenu = jest.spyOn(contextMenu, 'open');
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue();
   const haptic = jest.spyOn(theme, 'haptic').mockImplementation(noop);
   const timing = jest.spyOn(Animated, 'timing').mockImplementation(() => ({start: noop}));
@@ -354,8 +355,9 @@ test('reply presses release for a code swipe and leave code long press and markd
         .find((node) => node.props.children === code)
         .props.onLongPress(),
     );
-    expect(haptic).toHaveBeenCalledWith('light');
-    expect(sheet.mock.lastCall[0].options).toContain('复制代码块');
+    expect(haptic).toHaveBeenCalledWith('medium');
+    expect(openMenu.mock.lastCall[0].items.map((item) => item.label)).toContain('复制代码块');
+    contextMenu.close();
   } finally {
     if (screen) await act(async () => screen.unmount());
   }

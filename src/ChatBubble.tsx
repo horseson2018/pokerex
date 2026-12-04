@@ -22,7 +22,7 @@ export function ChatBubble({
   side: 'user' | 'assistant';
   position?: BubblePosition;
   enter?: boolean;
-  backgroundMenu?: () => void;
+  backgroundMenu?: (event?: GestureResponderEvent) => void;
   children: React.ReactNode;
 }) {
   const {palette} = useTheme();
@@ -139,7 +139,7 @@ export function UserBubble({
 }: {
   position: BubblePosition;
   enter?: boolean;
-  menu: () => void;
+  menu: (event?: GestureResponderEvent) => void;
   children: React.ReactNode;
 }) {
   const {t} = useI18n();
@@ -148,7 +148,7 @@ export function UserBubble({
       <Pressable
         onLongPress={menu}
         accessibilityActions={[{name: 'longpress', label: t('messageActions')}]}
-        onAccessibilityAction={menu}
+        onAccessibilityAction={() => menu()}
         style={styles.userContent}
       >
         {children}

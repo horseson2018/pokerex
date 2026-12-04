@@ -1,6 +1,6 @@
 import React from 'react';
-import {Alert} from 'react-native';
 import {act, create} from 'react-test-renderer';
+import {contextMenu} from '../src/ContextMenu';
 import {Sessions, Panes} from '../src/Pages';
 import {Row} from '../src/ui';
 import {phone} from '../src/store';
@@ -16,7 +16,11 @@ jest.mock('../specs/NativeFerry', () => ({
 }));
 jest.mock('react-native-safe-area-context', () => {
   const {View} = require('react-native');
-  return {SafeAreaProvider: View, SafeAreaView: View};
+  return {
+    SafeAreaProvider: View,
+    SafeAreaView: View,
+    useSafeAreaInsets: () => ({top: 0, right: 0, bottom: 0, left: 0}),
+  };
 });
 
 const pane = (id, window, project = '') => ({
@@ -297,15 +301,15 @@ test.each([
   });
 });
 
-test('sessions, tabs, and panes can be deleted with confirmation from edit mode', async () => {
+test('sessions, tabs, and panes can be deleted with floating context menu confirmation', async () => {
   const mac = 'deletion';
   const catalogKey = key(mac, 'catalog');
   await phone.set(catalogKey, {sessions, projects: []});
   phone.connections.set(mac, {ready: true});
   const operation = jest.spyOn(phone, 'operation').mockResolvedValue({ok: true});
   const refresh = jest.spyOn(phone, 'refresh').mockResolvedValue();
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _msg, buttons) => {
-    buttons?.find((b) => b.style === 'destructive')?.onPress?.();
+  const openMenu = jest.spyOn(contextMenu, 'open').mockImplementation((req) => {
+    req.items.find((item) => item.destructive)?.onPress?.();
   });
   const nav = jest.fn();
   let screen;
@@ -357,13 +361,14 @@ test('sessions, tabs, and panes can be deleted with confirmation from edit mode'
       session: 'a',
     });
     expect(nav).toHaveBeenLastCalledWith({page: 'list', mac}, true);
-    expect(alert).toHaveBeenCalledTimes(6);
+    expect(openMenu).toHaveBeenCalledTimes(6);
     expect(refresh).toHaveBeenCalledTimes(6);
   } finally {
     await act(async () => screen?.unmount());
+    contextMenu.close();
     phone.connections.delete(mac);
     operation.mockRestore();
     refresh.mockRestore();
-    alert.mockRestore();
+    openMenu.mockRestore();
   }
 });

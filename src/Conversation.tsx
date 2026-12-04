@@ -1,6 +1,14 @@
 import {dictionaries, getLocale, localizeError, localizeMessage, t, useI18n} from './i18n';
 import React, {memo, useContext, useEffect, useMemo, useRef, useState} from 'react';
-import {Linking, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
 import Native from '../specs/NativeFerry';
 import type {RowBox} from './reading';
 import {useChatPosition} from './useChatPosition';
@@ -51,7 +59,7 @@ const Markdown = memo(function MarkdownBody({
   openImage,
 }: {
   text: string;
-  menu: () => void;
+  menu: (event?: GestureResponderEvent) => void;
   imageLinks?: Record<string, MediaRef>;
   openImage?: (media: MediaRef) => void;
 }) {
@@ -148,7 +156,15 @@ const Markdown = memo(function MarkdownBody({
     </>
   );
 });
-function CodeBlock({language, body, menu}: {language?: string; body: string; menu: () => void}) {
+function CodeBlock({
+  language,
+  body,
+  menu,
+}: {
+  language?: string;
+  body: string;
+  menu: (event?: GestureResponderEvent) => void;
+}) {
   useI18n();
   const {palette} = useTheme();
   const [copied, setCopied] = useState(false);
@@ -551,7 +567,7 @@ const ChatItem = memo(
       item.type === 'localImage' && !item.text?.includes('[图片]')
         ? ['[图片]', item.text].filter(Boolean).join(' ')
         : item.text ?? '';
-    const menu = useMessageMenu(text);
+    const menu = useMessageMenu(text, isAssistant(item) ? 'left' : 'right');
     if (isGeneratedImage(item)) return <GeneratedImageCard item={item} enter={enter} />;
     if (isAssistant(item))
       return (
@@ -609,7 +625,7 @@ const ChatItem = memo(
 export function StreamReply({text, enter}: {text: string; enter: boolean}) {
   const {t: translate} = useI18n();
   const {palette} = useTheme();
-  const menu = useMessageMenu(text);
+  const menu = useMessageMenu(text, 'left');
   return (
     <ChatBubble side="assistant" enter={enter} backgroundMenu={menu}>
       <Text

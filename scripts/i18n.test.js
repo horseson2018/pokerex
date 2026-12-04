@@ -1,6 +1,7 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
-import {ActionSheetIOS, NativeModules, Text} from 'react-native';
+import {NativeModules, Text} from 'react-native';
+import {contextMenu} from '../src/ContextMenu';
 import Native from '../specs/NativeFerry';
 import {RequestCard} from '../src/Conversation';
 import {DetailPage} from '../src/Detail';
@@ -183,9 +184,7 @@ test('language selection updates mounted pages, diagnostics history, relative ti
   NativeModules.SettingsManager = {settings: {AppleLanguages: ['zh-Hans']}};
   const nav = jest.fn();
   const noop = () => {};
-  const openMenu = jest
-    .spyOn(ActionSheetIOS, 'showActionSheetWithOptions')
-    .mockImplementation(() => {});
+  const openMenu = jest.spyOn(contextMenu, 'open');
   let screen;
   try {
     await act(async () => {
@@ -236,13 +235,13 @@ test('language selection updates mounted pages, diagnostics history, relative ti
         .find((button) => button.props.label === 'Menu')
         .props.onPress(),
     );
-    expect(openMenu.mock.lastCall[0].options).toEqual([
+    expect(openMenu.mock.lastCall[0].items.map((item) => item.label)).toEqual([
       'Copy Full Text',
       'Quote Reply',
       'Copy Code Block',
       'Switch to Terminal',
-      'Cancel',
     ]);
+    contextMenu.close();
     expect(relativeTime(now - 7200000, now)).toBe('2 hours ago');
 
     await act(async () => tab(screen, 'zh').props.onPress());

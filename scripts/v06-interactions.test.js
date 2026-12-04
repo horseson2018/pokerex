@@ -1,6 +1,7 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
-import {ActionSheetIOS, Text, TextInput, ScrollView} from 'react-native';
+import {Text, TextInput, ScrollView} from 'react-native';
+import {contextMenu} from '../src/ContextMenu';
 import Native from '../specs/NativeFerry';
 import {DetailPage} from '../src/Detail';
 import {Panes} from '../src/Pages';
@@ -371,9 +372,7 @@ test('long press exposes real actions, code scrolls horizontally and copied feed
   const {IconButton} = require('../src/ui');
   const quote = jest.fn(),
     terminal = jest.fn();
-  const sheet = jest
-    .spyOn(ActionSheetIOS, 'showActionSheetWithOptions')
-    .mockImplementation(() => {});
+  const openMenu = jest.spyOn(contextMenu, 'open');
   const source = '~~~sh\n' + 'a'.repeat(240) + '\n~~~';
   let screen;
   try {
@@ -406,17 +405,24 @@ test('long press exposes real actions, code scrolls horizontally and copied feed
     const bubble = screen.root
       .findAllByType(Text)
       .find((n) => n.props.children === 'a'.repeat(240));
-    await act(async () => bubble.props.onLongPress());
-    const [{options}, select] = sheet.mock.lastCall;
-    expect(options).toEqual(['复制全文', '引用回复', '复制代码块', '切换到终端', '取消']);
-    select(0);
+    await act(async () => bubble.props.onLongPress({nativeEvent: {pageX: 120, pageY: 220}}));
+    const [{items, anchor}] = openMenu.mock.lastCall;
+    expect(anchor).toEqual({x: 120, y: 220, align: 'left'});
+    expect(items.map((item) => item.label)).toEqual([
+      '复制全文',
+      '引用回复',
+      '复制代码块',
+      '切换到终端',
+    ]);
+    items[0].onPress();
     expect(Native.copy).toHaveBeenLastCalledWith(source);
-    select(1);
+    items[1].onPress();
     expect(quote).toHaveBeenLastCalledWith(source);
-    select(2);
+    items[2].onPress();
     expect(Native.copy).toHaveBeenLastCalledWith('a'.repeat(240));
-    select(3);
+    items[3].onPress();
     expect(terminal).toHaveBeenCalledTimes(1);
+    contextMenu.close();
     expect(screen.root.findAllByType(ScrollView).some((n) => n.props.horizontal)).toBe(true);
     await press(button(screen, '复制代码'));
     expect(screen.root.findAllByType(IconButton).some((n) => n.props.icon === 'checkmark')).toBe(

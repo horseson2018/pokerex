@@ -19,7 +19,14 @@ import {
   StyleSheet,
   Text,
   View,
+  type GestureResponderEvent,
 } from 'react-native';
+import {
+  anchorFromEvent,
+  contextMenu,
+  type ContextMenuAnchor,
+  type ContextMenuItem,
+} from './ContextMenu';
 import {useReduceMotion} from './NavStack';
 import {PaneChips} from './PaneChips';
 import {awaitingApproval, panesByTab, relativeTime, isPaneRunning} from './pulse';
@@ -108,7 +115,12 @@ function triageLabel(m: TriageMeta, activityAt: number) {
     .filter(Boolean)
     .join(' · ');
 }
-function triageActions(mac: string, w: Session, p?: Pane) {
+function triageActions(
+  mac: string,
+  w: Session,
+  p?: Pane,
+  anchor?: ContextMenuAnchor,
+): ContextMenuItem[] {
   const k = triageKey(mac, w.id, p),
     m = metadata(mac, w.id, p);
   const update = (patch: TriageMeta) =>
@@ -126,24 +138,56 @@ function triageActions(mac: string, w: Session, p?: Pane) {
   }
   return [
     {
-      text: t('snooze'),
+      id: 'snooze',
+      label: t('snooze'),
+      icon: 'clock',
+      keepOpen: true,
       onPress: () =>
-        Alert.alert(t('snoozeTitle'), undefined, [
-          {text: t('inOneHour'), onPress: () => update({laterUntil: laterUntil('hour')})},
-          {
-            text: new Date().getHours() >= 20 ? t('tomorrowAtEight') : t('tonightAtEight'),
-            onPress: () => update({laterUntil: laterUntil('tonight')}),
-          },
-          {text: t('tomorrowAtNine'), onPress: () => update({laterUntil: laterUntil('tomorrow')})},
-          ...(isSnoozed(m)
-            ? [{text: t('cancelSnooze'), onPress: () => update({laterUntil: undefined})}]
-            : []),
-          {text: t('cancel'), style: 'cancel'},
-        ]),
+        contextMenu.open({
+          title: t('snoozeTitle'),
+          anchor,
+          items: [
+            {
+              id: 'snooze.hour',
+              label: t('inOneHour'),
+              icon: 'clock',
+              onPress: () => update({laterUntil: laterUntil('hour')}),
+            },
+            {
+              id: 'snooze.tonight',
+              label: new Date().getHours() >= 20 ? t('tomorrowAtEight') : t('tonightAtEight'),
+              icon: 'moon',
+              onPress: () => update({laterUntil: laterUntil('tonight')}),
+            },
+            {
+              id: 'snooze.tomorrow',
+              label: t('tomorrowAtNine'),
+              icon: 'sunrise',
+              onPress: () => update({laterUntil: laterUntil('tomorrow')}),
+            },
+            ...(isSnoozed(m)
+              ? [
+                  {
+                    id: 'snooze.cancel',
+                    label: t('cancelSnooze'),
+                    icon: 'xmark.circle',
+                    onPress: () => update({laterUntil: undefined}),
+                  },
+                ]
+              : []),
+          ],
+        }),
     },
-    {text: t('markHandled'), onPress: () => update({handledAt: Date.now(), laterUntil: undefined})},
     {
-      text: m.muted ? t('unmute') : p ? t('mutePane') : t('muteSession'),
+      id: 'markHandled',
+      label: t('markHandled'),
+      icon: 'checkmark.circle',
+      onPress: () => update({handledAt: Date.now(), laterUntil: undefined}),
+    },
+    {
+      id: 'mute',
+      label: m.muted ? t('unmute') : p ? t('mutePane') : t('muteSession'),
+      icon: m.muted ? 'speaker.wave.2' : 'speaker.slash',
       onPress: () => toggleMute().catch((e) => phone.report(e)),
     },
   ];
@@ -151,31 +195,43 @@ function triageActions(mac: string, w: Session, p?: Pane) {
 const activity = (w: Session) =>
   Math.max(0, ...w.blocks.map((p) => Math.max(paneActivity(p), p.updatedAt ?? 0)));
 
-function confirmDeleteSession(mac: string, session: Session, onDone?: () => void) {
-  Alert.alert(t('deleteSession'), t('deleteSessionConfirm', {name: session.name}), [
-    {text: t('cancel'), style: 'cancel'},
-    {
-      text: t('delete'),
-      style: 'destructive',
-      onPress: () => {
-        void (async () => {
-          try {
-            await phone.operation(mac, 'rexCloseSession', {session: session.id});
-            const pins = phone.get<string[]>(key(mac, 'pins'), []);
-            if (pins.includes(session.id))
-              await phone.set(
-                key(mac, 'pins'),
-                pins.filter((x) => x !== session.id),
-              );
-            await phone.refresh(mac);
-            onDone?.();
-          } catch (e) {
-            phone.report(e);
-          }
-        })();
+function confirmDeleteSession(
+  mac: string,
+  session: Session,
+  onDone?: () => void,
+  anchor?: ContextMenuAnchor,
+) {
+  contextMenu.open({
+    title: t('deleteSession'),
+    subtitle: t('deleteSessionConfirm', {name: session.name}),
+    anchor,
+    items: [
+      {
+        id: 'confirmDelete',
+        label: t('delete'),
+        icon: 'trash',
+        destructive: true,
+        onPress: () => {
+          void (async () => {
+            try {
+              await phone.operation(mac, 'rexCloseSession', {session: session.id});
+              const pins = phone.get<string[]>(key(mac, 'pins'), []);
+              if (pins.includes(session.id))
+                await phone.set(
+                  key(mac, 'pins'),
+                  pins.filter((x) => x !== session.id),
+                );
+              await phone.refresh(mac);
+              onDone?.();
+            } catch (e) {
+              phone.report(e);
+            }
+          })();
+        },
       },
-    },
-  ]);
+      {id: 'cancel', label: t('cancel'), icon: 'xmark'},
+    ],
+  });
 }
 
 function confirmDeleteTab(
@@ -185,18 +241,21 @@ function confirmDeleteTab(
   tabName: string,
   paneCount: number,
   onDone?: () => void,
+  anchor?: ContextMenuAnchor,
 ) {
-  Alert.alert(
-    t('deleteTab'),
-    t(paneCount === 1 ? 'deleteTabConfirmOne' : 'deleteTabConfirm', {
+  contextMenu.open({
+    title: t('deleteTab'),
+    subtitle: t(paneCount === 1 ? 'deleteTabConfirmOne' : 'deleteTabConfirm', {
       name: tabName,
       count: paneCount,
     }),
-    [
-      {text: t('cancel'), style: 'cancel'},
+    anchor,
+    items: [
       {
-        text: t('delete'),
-        style: 'destructive',
+        id: 'confirmDelete',
+        label: t('delete'),
+        icon: 'trash',
+        destructive: true,
         onPress: () => {
           void (async () => {
             try {
@@ -209,8 +268,9 @@ function confirmDeleteTab(
           })();
         },
       },
+      {id: 'cancel', label: t('cancel'), icon: 'xmark'},
     ],
-  );
+  });
 }
 
 export function confirmDeletePane(
@@ -218,25 +278,33 @@ export function confirmDeletePane(
   sessionId: string,
   pane: Pick<Pane, 'id' | 'name'>,
   onDone?: () => void,
+  anchor?: ContextMenuAnchor,
 ) {
-  Alert.alert(t('deletePane'), t('deletePaneConfirm', {name: pane.name}), [
-    {text: t('cancel'), style: 'cancel'},
-    {
-      text: t('delete'),
-      style: 'destructive',
-      onPress: () => {
-        void (async () => {
-          try {
-            await phone.operation(mac, 'rexClosePane', {session: sessionId, block: pane.id});
-            await phone.refresh(mac);
-            onDone?.();
-          } catch (e) {
-            phone.report(e);
-          }
-        })();
+  contextMenu.open({
+    title: t('deletePane'),
+    subtitle: t('deletePaneConfirm', {name: pane.name}),
+    anchor,
+    items: [
+      {
+        id: 'confirmDelete',
+        label: t('delete'),
+        icon: 'trash',
+        destructive: true,
+        onPress: () => {
+          void (async () => {
+            try {
+              await phone.operation(mac, 'rexClosePane', {session: sessionId, block: pane.id});
+              await phone.refresh(mac);
+              onDone?.();
+            } catch (e) {
+              phone.report(e);
+            }
+          })();
+        },
       },
-    },
-  ]);
+      {id: 'cancel', label: t('cancel'), icon: 'xmark'},
+    ],
+  });
 }
 
 const styles = StyleSheet.create({
@@ -687,7 +755,18 @@ function SessionTab({
   const multiple = panes.length > 1;
   const expandedKey = key(mac, 'tabPanesExpanded', session, first.window);
   const expanded = multiple && phone.get(expandedKey, false);
-  const deleteTab = () => confirmDeleteTab(mac, session, first.window, tabName, panes.length);
+  const deleteTab = (event?: GestureResponderEvent) => {
+    haptic('medium');
+    confirmDeleteTab(
+      mac,
+      session,
+      first.window,
+      tabName,
+      panes.length,
+      undefined,
+      anchorFromEvent(event),
+    );
+  };
   return (
     <>
       <Row
@@ -698,7 +777,7 @@ function SessionTab({
         tag={t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length})}
         expanded={multiple ? expanded : undefined}
         action={() => (multiple ? toggleDisclosure(expandedKey) : selectPane(first))}
-        long={deleteTab}
+        long={(e) => deleteTab(e)}
         trailing={
           editing ? (
             <IconButton
@@ -708,7 +787,7 @@ function SessionTab({
               icon="trash"
               label={t('deleteTab')}
               disabled={!online}
-              onPress={deleteTab}
+              onPress={() => deleteTab()}
             />
           ) : undefined
         }
@@ -724,7 +803,10 @@ function SessionTab({
               title={p.name}
               tag={p.agent}
               action={() => selectPane(p)}
-              long={() => confirmDeletePane(mac, session, p)}
+              long={(e) => {
+                haptic('medium');
+                confirmDeletePane(mac, session, p, undefined, anchorFromEvent(e));
+              }}
               trailing={
                 editing ? (
                   <IconButton
@@ -928,34 +1010,48 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
     if (!w.watching && phone.push) await Native.enablePush().catch((e) => phone.report(e));
     await phone.refresh(mac);
   }
-  function menu(w: Session) {
-    Alert.alert(w.name, undefined, [
-      {
-        text: pins.includes(w.id) ? t('unpin') : t('pin'),
-        onPress: () =>
-          phone
-            .set(
-              key(mac, 'pins'),
-              pins.includes(w.id) ? pins.filter((x) => x !== w.id) : [...pins, w.id],
-            )
-            .catch((e) => phone.report(e)),
-      },
-      {
-        text: t('rename'),
-        onPress: () => setEditing(w),
-      },
-      {
-        text: w.watching ? t('unwatch') : t('watch'),
-        onPress: () => watch(w).catch((e) => phone.report(e)),
-      },
-      ...triageActions(mac, w),
-      {
-        text: t('deleteSession'),
-        style: 'destructive',
-        onPress: () => confirmDeleteSession(mac, w),
-      },
-      {text: t('cancel'), style: 'cancel'},
-    ]);
+  function menu(w: Session, event?: GestureResponderEvent) {
+    const anchor = anchorFromEvent(event);
+    haptic('medium');
+    contextMenu.open({
+      title: w.name,
+      anchor,
+      items: [
+        {
+          id: 'pin',
+          label: pins.includes(w.id) ? t('unpin') : t('pin'),
+          icon: pins.includes(w.id) ? 'pin.slash' : 'pin',
+          onPress: () =>
+            phone
+              .set(
+                key(mac, 'pins'),
+                pins.includes(w.id) ? pins.filter((x) => x !== w.id) : [...pins, w.id],
+              )
+              .catch((e) => phone.report(e)),
+        },
+        {
+          id: 'rename',
+          label: t('rename'),
+          icon: 'pencil',
+          onPress: () => setEditing(w),
+        },
+        {
+          id: 'watch',
+          label: w.watching ? t('unwatch') : t('watch'),
+          icon: w.watching ? 'bell.slash' : 'bell',
+          onPress: () => watch(w).catch((e) => phone.report(e)),
+        },
+        ...triageActions(mac, w, undefined, anchor),
+        {
+          id: 'delete',
+          label: t('deleteSession'),
+          icon: 'trash',
+          destructive: true,
+          keepOpen: true,
+          onPress: () => confirmDeleteSession(mac, w, undefined, anchor),
+        },
+      ],
+    });
   }
   function renderRows(rows: Session[]) {
     return rows.map((w) => {
@@ -988,7 +1084,7 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
             badge={pending ? t('pending') : undefined}
             dot={!pending && online && w.blocks.some(isPaneRunning)}
             action={() => openSession(nav, mac, w, q)}
-            long={() => menu(w)}
+            long={(e) => menu(w, e)}
             trailing={
               editingList ? (
                 <IconButton
@@ -1475,12 +1571,20 @@ export function Panes({
             session={session}
             selected={selected ?? (tabs.length === 1 ? tabs[0][0] : '')}
             select={(id) => setFilter(id || undefined)}
-            onLongPress={(id) => {
+            onLongPress={(id, event) => {
               const group = tabs.find(([wid]) => wid === id)?.[1];
               if (group)
-                confirmDeleteTab(mac, session, id, group[0].tab || t('tab'), group.length, () => {
-                  if (filter === id) setFilter(undefined);
-                });
+                confirmDeleteTab(
+                  mac,
+                  session,
+                  id,
+                  group[0].tab || t('tab'),
+                  group.length,
+                  () => {
+                    if (filter === id) setFilter(undefined);
+                  },
+                  anchorFromEvent(event),
+                );
             }}
             onAdd={() => setCreation({kind: 'window'})}
             addLabel={t('newWindow')}
@@ -1530,18 +1634,26 @@ export function Panes({
                   key={p.id}
                   title={p.name}
                   action={() => openPane(nav, mac, session, p)}
-                  long={() =>
-                    w &&
-                    Alert.alert(p.name, undefined, [
-                      ...triageActions(mac, w, p),
-                      {
-                        text: t('deletePane'),
-                        style: 'destructive',
-                        onPress: () => confirmDeletePane(mac, session, p),
-                      },
-                      {text: t('cancel'), style: 'cancel'},
-                    ])
-                  }
+                  long={(event) => {
+                    if (!w) return;
+                    const menuAnchor = anchorFromEvent(event);
+                    haptic('medium');
+                    contextMenu.open({
+                      title: p.name,
+                      anchor: menuAnchor,
+                      items: [
+                        ...triageActions(mac, w, p, menuAnchor),
+                        {
+                          id: 'delete',
+                          label: t('deletePane'),
+                          icon: 'trash',
+                          destructive: true,
+                          keepOpen: true,
+                          onPress: () => confirmDeletePane(mac, session, p, undefined, menuAnchor),
+                        },
+                      ],
+                    });
+                  }}
                   trailing={
                     editingList ? (
                       <IconButton

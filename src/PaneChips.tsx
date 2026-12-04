@@ -1,6 +1,13 @@
 import {t, useI18n} from './i18n';
 import React, {useRef} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
 import type {Pane} from './types';
 import {awaitingApproval, isPaneRunning} from './pulse';
 import {darkPalette, haptic, useTheme} from './theme';
@@ -25,7 +32,7 @@ export function PaneChips({
   selected: string;
   darkSurface?: boolean;
   select: (id: string) => void;
-  onLongPress?: (id: string) => void;
+  onLongPress?: (id: string, event: GestureResponderEvent) => void;
   onAdd?: () => void;
   addLabel?: string;
   addDisabled?: boolean;
@@ -91,9 +98,9 @@ export function PaneChips({
             }}
             onLongPress={
               onLongPress && id
-                ? () => {
+                ? (event) => {
                     haptic('medium');
-                    onLongPress(id);
+                    onLongPress(id, event);
                   }
                 : undefined
             }

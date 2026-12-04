@@ -1,9 +1,9 @@
 import {localizeError, t, useI18n} from './i18n';
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Alert, Linking, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {phone} from './store';
-import {useTheme} from './theme';
+import {haptic, useTheme} from './theme';
 import type {DockDiff, DockFileEntry, DockStatus, MediaRef, PrStatus, Target} from './types';
 import {MediaThumb} from './ImageViewer';
 import {Button, err, Field, InsetGroup, Loading, Row, s, Section, Sheet, Tabs} from './ui';
@@ -14,6 +14,56 @@ type DockTab = (typeof tabs)[number];
 function dockTabLabel(tab: DockTab) {
   return tab === 'Git' || tab === 'PR' ? tab : t(dockLabels[tab]);
 }
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.trunc(bytes)} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 10 ? kb.toFixed(1).replace(/\.0$/, '') : Math.round(kb)} KB`;
+  }
+  const mb = bytes / (1024 * 1024);
+  return `${mb < 10 ? mb.toFixed(1).replace(/\.0$/, '') : Math.round(mb)} MB`;
+}
+
+export function insertPathMention(draft: string, relPath: string): string {
+  const clean = relPath.trim().replace(/^(?:\.\/)+/, '');
+  if (!clean || clean === '.') return draft;
+  const token = /\s/.test(clean) ? `@"${clean}"` : `@${clean}`;
+  if (draft.trimEnd().endsWith(token)) return draft.endsWith(' ') ? draft : draft + ' ';
+  if (!draft) return token + ' ';
+  return (/\s$/.test(draft) ? draft : draft + ' ') + token + ' ';
+}
+
+function formatPrState(pr: PrStatus) {
+  if (pr.isDraft) return t('draftPr');
+  switch (pr.state?.toUpperCase()) {
+    case 'OPEN':
+      return t('prOpen');
+    case 'MERGED':
+      return t('prMerged');
+    case 'CLOSED':
+      return t('prClosed');
+    default:
+      return pr.state || t('unknown');
+  }
+}
+
+function formatPrChecks(checks?: string) {
+  switch (checks) {
+    case 'success':
+      return t('ciPassing');
+    case 'failure':
+      return t('ciFailing');
+    case 'pending':
+      return t('ciPending');
+    case 'none':
+      return t('ciNone');
+    default:
+      return 'CI ' + (checks ?? t('unknown'));
+  }
+}
+
 const groups = [
   ['staged', 'staged'],
   ['unstaged', 'unstaged'],
@@ -48,6 +98,7 @@ export function PaneDock({
   send,
   writable,
   openImage,
+  mention,
 }: {
   mac: string;
   target: Target;
@@ -55,12 +106,16 @@ export function PaneDock({
   send: (text: string) => Promise<boolean>;
   writable: boolean;
   openImage?: (media: MediaRef) => void;
+  mention?: (path: string) => void;
 }) {
   useI18n();
   const {palette} = useTheme();
   const [tab, setTab] = useState<DockTab>('改动'),
     [dir, setDir] = useState(''),
     [file, setFile] = useState(''),
+    [showHidden, setShowHidden] = useState(false),
+    [fileFilter, setFileFilter] = useState(''),
+    [copiedKey, setCopiedKey] = useState(''),
     [diff, setDiff] = useState<{path: string; staged: boolean}>(),
     [data, setData] = useState<Data>(),
     [status, setStatus] = useState<DockStatus>(),
@@ -72,14 +127,30 @@ export function PaneDock({
   const c = phone.connections.get(mac),
     ready = !!c?.ready;
   const lock = useRef(false),
-    alive = useRef(true);
+    alive = useRef(true),
+    copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const showStatus = tab === 'Git' || (tab === '改动' && !diff);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      clearTimeout(copyTimer.current);
     };
   }, []);
+  function copyText(keyName: string, value: string) {
+    Native.copy(value);
+    setCopiedKey(keyName);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => {
+      setCopiedKey((current) => (current === keyName ? '' : current));
+    }, 1300);
+  }
+  function mentionPath(path: string) {
+    if (!mention || !path) return;
+    haptic('selection');
+    mention(path);
+    close();
+  }
   // The branch summary belongs to the sheet, including file and PR previews.
   useEffect(() => {
     let current = true;
@@ -106,7 +177,13 @@ export function PaneDock({
       if (tab === '文件')
         return file
           ? {file: await phone.dockRpc(mac, 'dockFileRead', {...target, relPath: file})}
-          : {files: await phone.dockRpc(mac, 'dockFiles', {...target, relPath: dir})};
+          : {
+              files: await phone.dockRpc(mac, 'dockFiles', {
+                ...target,
+                relPath: dir,
+                ...(showHidden ? {showHidden: true} : {}),
+              }),
+            };
       if (tab === 'PR') return {pr: await phone.dockRpc(mac, 'dockPrStatus', {...target})};
       return {diff: await phone.dockRpc(mac, 'dockDiff', {...target, ...diff})};
     }
@@ -123,7 +200,7 @@ export function PaneDock({
     return () => {
       current = false;
     };
-  }, [mac, target, tab, dir, file, diff, revision, c, ready, showStatus]);
+  }, [mac, target, tab, dir, file, diff, showHidden, revision, c, ready, showStatus]);
   async function git(action: string, path?: string) {
     if (lock.current || !alive.current || !c || !phone.matches(mac, target, c)) return;
     lock.current = true;
@@ -165,6 +242,10 @@ export function PaneDock({
     hunk: {color: palette.secondary, backgroundColor: palette.fill},
     meta: {color: palette.secondary},
   };
+  const normalizedFilter = fileFilter.trim().toLowerCase();
+  const visibleEntries = data?.files?.entries.filter(
+    (f) => !normalizedFilter || f.name.toLowerCase().includes(normalizedFilter),
+  );
   return (
     <Sheet
       title={t('workbench')}
@@ -305,28 +386,63 @@ export function PaneDock({
           ))}
         {tab === '改动' && diff && (
           <>
-            <Button
-              compact
-              icon="chevron.left"
-              label={t('backToChanges')}
-              onPress={() => {
-                setDiff(undefined);
-                refresh((n) => n + 1);
-              }}
-            />
+            <View style={styles.actions}>
+              <Button
+                compact
+                icon="chevron.left"
+                label={t('backToChanges')}
+                onPress={() => {
+                  setDiff(undefined);
+                  refresh((n) => n + 1);
+                }}
+              />
+              {!!data?.diff?.lines.length && (
+                <Button
+                  compact
+                  id="dock.diff.copy"
+                  icon={copiedKey === 'diff' ? 'checkmark' : 'doc.on.doc'}
+                  label={copiedKey === 'diff' ? t('copied') : t('copyDiff')}
+                  onPress={() =>
+                    copyText('diff', data.diff!.lines.map((line) => line.text).join('\n'))
+                  }
+                />
+              )}
+              {!!mention && (
+                <Button
+                  compact
+                  id="dock.diff.mention"
+                  icon="at"
+                  label={t('mentionInDraft')}
+                  onPress={() => mentionPath(diff.path)}
+                />
+              )}
+            </View>
             <Text selectable style={[s.label, {color: palette.ink}]}>
               {diff.path}
             </Text>
             {data?.diff && (
-              <Text selectable style={[mono, styles.preview, {backgroundColor: palette.card}]}>
-                {data.diff.lines.length
-                  ? data.diff.lines.map((line, i) => (
-                      <Text key={i} style={diffStyles[line.kind]}>
-                        {line.text + '\n'}
-                      </Text>
-                    ))
-                  : t('noTextDiff')}
-              </Text>
+              <View style={[styles.preview, {backgroundColor: palette.card}]}>
+                {data.diff.lines.length ? (
+                  <ScrollView
+                    testID="dock.diff.scroll"
+                    horizontal
+                    directionalLockEnabled
+                    nestedScrollEnabled
+                    alwaysBounceHorizontal={false}
+                    showsHorizontalScrollIndicator={false}
+                  >
+                    <Text selectable style={mono}>
+                      {data.diff.lines.map((line, i) => (
+                        <Text key={i} style={diffStyles[line.kind]}>
+                          {line.text + '\n'}
+                        </Text>
+                      ))}
+                    </Text>
+                  </ScrollView>
+                ) : (
+                  <Text style={mono}>{t('noTextDiff')}</Text>
+                )}
+              </View>
             )}
             {data?.diff?.truncated && <Text style={muted}>{t('diffTruncated')}</Text>}
           </>
@@ -336,39 +452,91 @@ export function PaneDock({
             <Text selectable style={[s.label, {color: palette.ink}]}>
               {file || dir || t('projectDirectory')}
             </Text>
-            <View style={s.row}>
+            <View style={styles.actions}>
               {(!!file || !!dir) && (
                 <Button
                   compact
                   icon="chevron.up"
                   label={t('parentDirectory')}
-                  onPress={() =>
-                    file ? setFile('') : setDir(dir.split('/').slice(0, -1).join('/'))
-                  }
+                  onPress={() => {
+                    if (file) setFile('');
+                    else {
+                      setDir(dir.split('/').slice(0, -1).join('/'));
+                      setFileFilter('');
+                    }
+                  }}
                 />
               )}
               <Button
                 compact
-                icon="doc.on.doc"
-                label={t('copyPath')}
-                onPress={() => Native.copy(file || dir || '.')}
+                id="dock.copyPath"
+                icon={copiedKey === 'path' ? 'checkmark' : 'doc.on.doc'}
+                label={copiedKey === 'path' ? t('copied') : t('copyPath')}
+                onPress={() => copyText('path', file || dir || '.')}
               />
+              {!file && (
+                <Button
+                  compact
+                  id="dock.hidden"
+                  primary={showHidden}
+                  icon={showHidden ? 'eye.slash' : 'eye'}
+                  label={t(showHidden ? 'hideHiddenFiles' : 'showHiddenFiles')}
+                  onPress={() => setShowHidden((v) => !v)}
+                />
+              )}
+              {!!file && !!data?.file && !data.file.binary && !!data.file.content && (
+                <Button
+                  compact
+                  id="dock.file.copy"
+                  icon={copiedKey === 'content' ? 'checkmark' : 'doc.on.doc'}
+                  label={copiedKey === 'content' ? t('copied') : t('copyContent')}
+                  onPress={() => copyText('content', data.file!.content)}
+                />
+              )}
+              {!!mention && !!(file || dir) && (
+                <Button
+                  compact
+                  id="dock.mention"
+                  icon="at"
+                  label={t('mentionInDraft')}
+                  onPress={() => mentionPath(file || dir)}
+                />
+              )}
             </View>
-            {!!data?.files?.entries.length && (
+            {!file && ((data?.files?.entries.length ?? 0) > 0 || !!fileFilter) && (
+              <Field
+                testID="dock.files.search"
+                icon="magnifyingglass"
+                placeholder={t('filterFiles')}
+                value={fileFilter}
+                onChangeText={setFileFilter}
+                onClear={fileFilter ? () => setFileFilter('') : undefined}
+              />
+            )}
+            {!!visibleEntries?.length && (
               <InsetGroup>
-                {data.files.entries.map((f) => (
+                {visibleEntries.map((f) => (
                   <Row
                     grouped
                     icon={f.kind === 'dir' ? 'folder' : 'doc.text'}
                     key={f.path}
                     title={f.name}
-                    sub={f.kind === 'dir' ? t('directory') : f.size + ' B'}
-                    action={() => (f.kind === 'dir' ? setDir(f.path) : setFile(f.path))}
+                    sub={f.kind === 'dir' ? t('directory') : formatFileSize(f.size)}
+                    action={() => {
+                      if (f.kind === 'dir') {
+                        setDir(f.path);
+                        setFileFilter('');
+                      } else setFile(f.path);
+                    }}
                   />
                 ))}
               </InsetGroup>
             )}
-            {data?.files?.entries.length === 0 && <Text style={muted}>{t('emptyDirectory')}</Text>}
+            {data?.files?.entries.length === 0 ? (
+              <Text style={muted}>{t('emptyDirectory')}</Text>
+            ) : (
+              visibleEntries?.length === 0 && <Text style={muted}>{t('noMatchingFiles')}</Text>
+            )}
             {data?.file && (
               <>
                 {data.file.image ? (
@@ -384,12 +552,29 @@ export function PaneDock({
                         : undefined
                     }
                   />
+                ) : data.file.binary ? (
+                  <View style={[styles.preview, {backgroundColor: palette.card}]}>
+                    <Text style={mono}>{t('binaryPreviewUnavailable')}</Text>
+                  </View>
+                ) : !data.file.content ? (
+                  <View style={[styles.preview, {backgroundColor: palette.card}]}>
+                    <Text style={mono}>{t('emptyFile')}</Text>
+                  </View>
                 ) : (
-                  <Text selectable style={[mono, styles.preview, {backgroundColor: palette.card}]}>
-                    {data.file.binary
-                      ? t('binaryPreviewUnavailable')
-                      : data.file.content || t('emptyFile')}
-                  </Text>
+                  <View style={[styles.preview, {backgroundColor: palette.card}]}>
+                    <ScrollView
+                      testID="dock.file.scroll"
+                      horizontal
+                      directionalLockEnabled
+                      nestedScrollEnabled
+                      alwaysBounceHorizontal={false}
+                      showsHorizontalScrollIndicator={false}
+                    >
+                      <Text selectable style={mono}>
+                        {data.file.content}
+                      </Text>
+                    </ScrollView>
+                  </View>
                 )}
                 {data.file.truncated && <Text style={muted}>{t('filePreviewTruncated')}</Text>}
               </>
@@ -400,13 +585,41 @@ export function PaneDock({
           data?.pr &&
           (data.pr.available ? (
             <>
-              <Text style={[s.label, {color: palette.ink}]}>{data.pr.title}</Text>
-              <Text style={mono}>
-                {data.pr.headRefName} → {data.pr.baseRefName}
-              </Text>
-              <Text style={muted}>
-                {data.pr.state} · CI {data.pr.checks ?? t('unknown')}
-              </Text>
+              <View style={[s.card, {backgroundColor: palette.card}]}>
+                <Text selectable style={[s.label, {color: palette.ink}]}>
+                  {(data.pr.number != null ? `#${data.pr.number} ` : '') + (data.pr.title ?? '')}
+                </Text>
+                <Text selectable style={mono}>
+                  {`${data.pr.headRefName ?? ''} → ${data.pr.baseRefName ?? ''}`}
+                </Text>
+                <Text style={muted}>
+                  {`${formatPrState(data.pr)} · ${formatPrChecks(data.pr.checks)}`}
+                </Text>
+                {!!data.pr.url && /^https?:\/\//i.test(data.pr.url) && (
+                  <View style={[styles.actions, {marginTop: 4}]}>
+                    <Button
+                      compact
+                      id="dock.pr.open"
+                      icon="safari"
+                      label={t('openPr')}
+                      onPress={() => {
+                        const url = data.pr?.url;
+                        if (url) Linking.openURL(url).catch((e) => phone.report(e));
+                      }}
+                    />
+                    <Button
+                      compact
+                      id="dock.pr.copy"
+                      icon={copiedKey === 'pr' ? 'checkmark' : 'doc.on.doc'}
+                      label={copiedKey === 'pr' ? t('copied') : t('copyLink')}
+                      onPress={() => {
+                        const url = data.pr?.url;
+                        if (url) copyText('pr', url);
+                      }}
+                    />
+                  </View>
+                )}
+              </View>
               {[t('fixCi'), t('commitAndPush')].map((label) => (
                 <Button
                   key={label}

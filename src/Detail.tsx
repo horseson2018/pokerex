@@ -82,7 +82,7 @@ import {AgentLink} from './AgentLink';
 import {DetailSwitch} from './DetailSwitch';
 import {BACK_SWIPE_EDGE, useReduceMotion, type SlideFrom} from './NavStack';
 
-import {PaneDock} from './PaneDock';
+import {insertPathMention, PaneDock} from './PaneDock';
 import {useTerminalViewport} from './useTerminalViewport';
 import {TerminalControls} from './RexControls';
 import {defaultCommands, QueuedBar, SlashMenu} from './SlashMenu';
@@ -1840,6 +1840,14 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           close={() => setDockOpen(false)}
           writable={chatReady}
           openImage={setViewingMedia}
+          mention={
+            writable && !loc.request && !loc.event
+              ? (relPath) => {
+                  phone.edit(draftKey, insertPathMention(phone.draft(draftKey).text, relPath));
+                  switchMode('会话');
+                }
+              : undefined
+          }
           send={async (text) => {
             const sent = await action('send', {text, turn: turn || ''});
             if (sent) switchMode('会话');

@@ -2,6 +2,7 @@ import React from 'react';
 import {Linking, Text, TextInput} from 'react-native';
 import {act, create} from 'react-test-renderer';
 import Native from '../specs/NativeFerry';
+import {contextMenu} from '../src/ContextMenu';
 import {DetailPage} from '../src/Detail';
 import {syncLanguage} from '../src/i18n';
 import {formatFileSize, insertPathMention, PaneDock} from '../src/PaneDock';
@@ -323,14 +324,18 @@ test('mentioning a workbench file from DetailPage inserts @path into draft and s
           focused
           loc={{mac, session, block: pane.id}}
           nav={jest.fn()}
-          header={(_toggle, opts) => opts?.right ?? null}
+          header={(opts) => opts?.right}
         />,
       );
     });
-    const openWorkbench = screen.root.findAll(
-      (n) => n.props.accessibilityLabel === '工作坞' && typeof n.props.onPress === 'function',
-    )[0];
-    await press(openWorkbench);
+    await act(async () =>
+      byID(screen, 'detail.menu').props.onPress({nativeEvent: {pageX: 360, pageY: 80}}),
+    );
+    const workbench = contextMenu.current.items.find((item) => item.id === 'detail.workbench');
+    await act(async () => {
+      contextMenu.close();
+      workbench.onPress();
+    });
     await act(async () => {
       screen.root.findByType(Row).props.action();
     });
@@ -340,6 +345,7 @@ test('mentioning a workbench file from DetailPage inserts @path into draft and s
     expect(phone.get(key(mac, 'view', session, pane.id), '终端')).toBe('会话');
     expect(byID(screen, 'dock.diff.mention')).toBeUndefined();
   } finally {
+    await act(async () => contextMenu.close());
     if (screen) await act(async () => screen.unmount());
     phone.connections.delete(mac);
   }

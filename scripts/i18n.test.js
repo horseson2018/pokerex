@@ -193,7 +193,7 @@ test('language selection updates mounted pages, diagnostics history, relative ti
         <>
           <Home nav={nav} />
           <Sessions mac={device} nav={nav} />
-          <Panes mac={device} session={session} nav={nav} />
+          <Panes mac={device} session={session} nav={nav} header={(right) => right} />
           <DetailPage
             focused
             loc={{mac: device, session, block: pane.id}}
@@ -217,7 +217,7 @@ test('language selection updates mounted pages, diagnostics history, relative ti
       'My Macs',
       'Search sessions, tabs, or panes',
       '1 pane',
-      'New Window',
+      'New Tab',
       'New Panel',
       'Conversation Draft',
       'Connection Diagnostics & Settings',

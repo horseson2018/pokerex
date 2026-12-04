@@ -126,10 +126,19 @@ test('open details, filter by window identity, replace within/across tabs and ho
   let screen;
   try {
     await act(async () => {
-      screen = create(<Panes mac={mac} session={session} nav={nav} />);
+      screen = create(<Panes mac={mac} session={session} nav={nav} header={(right) => right} />);
     });
-    await press(byID(screen, 'pane.chip.y'));
-    expect(screen.root.findAllByType(Row).map((n) => n.props.title)).toEqual(['three']);
+    expect(byID(screen, 'pane.chip.y')).toBeUndefined();
+    expect(byID(screen, 'pane.chip.add')).toBeUndefined();
+    expect(byID(screen, 'panes.addTab')).toBeDefined();
+    expect(texts(screen)).not.toContain(
+      `${t('tabCount', {count: 2})} · ${t('paneCount', {count: 3})}`,
+    );
+    expect(screen.root.findAllByType(Row).map((n) => n.props.title)).toEqual([
+      'one',
+      'two',
+      'three',
+    ]);
     await act(async () => {
       screen.update(detail('one'));
     });
@@ -280,6 +289,50 @@ test('an unlinked terminal keeps its link action and exposes sync errors from th
   }
 });
 
+test('a disconnected terminal shows the reconnecting status only inside the more menu', async () => {
+  syncLanguage('en');
+  const mac = 'terminal-status',
+    session = 's',
+    p = pane('one', 'w');
+  const status = `Codex · ${t('reconnectingPausedBadge')}`;
+  await phone.set(key(mac, 'catalog'), {
+    sessions: [{id: session, blocks: [p, pane('two', 'w')]}],
+    projects: [],
+  });
+  await phone.set(key(mac, 'view', session, p.id), '终端');
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(
+        <SafeAreaProvider
+          initialMetrics={{
+            frame: {x: 0, y: 0, width: 390, height: 844},
+            insets: {top: 47, right: 0, bottom: 34, left: 0},
+          }}
+        >
+          <DetailPage
+            focused
+            loc={{mac, session, block: p.id}}
+            nav={jest.fn()}
+            header={(opts) => opts?.right}
+          />
+          <ContextMenuHost />
+        </SafeAreaProvider>,
+      );
+    });
+    expect(byID(screen, 'pane.chip.two')).toBeDefined();
+    expect(texts(screen)).not.toContain(status);
+    expect(screen.root.findAllByProps({testID: 'pane.switcher'})).toHaveLength(0);
+
+    expect((await detailMenu(screen)).map((item) => item.id)).toContain('detail.panes');
+    expect(texts(screen)).toContain(status);
+    expect(byID(screen, 'contextMenu.item.detail.addPane').props.disabled).toBe(true);
+  } finally {
+    await act(async () => contextMenu.close());
+    if (screen) await act(async () => screen.unmount());
+  }
+});
+
 test('terminal auto mode claims the first layout and releases across view switches and unmount', async () => {
   jest.useFakeTimers();
   const mac = 'viewport',
@@ -298,12 +351,7 @@ test('terminal auto mode claims the first layout and releases across view switch
   try {
     await act(async () => {
       screen = create(
-        <DetailPage
-          focused
-          loc={loc}
-          nav={jest.fn()}
-          header={(opts) => opts?.right}
-        />,
+        <DetailPage focused loc={loc} nav={jest.fn()} header={(opts) => opts?.right} />,
       );
     });
     expect((await detailMenu(screen)).map((item) => item.id)).toContain('chat.search');

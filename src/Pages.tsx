@@ -31,7 +31,6 @@ import {
   type ContextMenuItem,
 } from './ContextMenu';
 import {useReduceMotion, type SlideFrom} from './NavStack';
-import {PaneChips} from './PaneChips';
 import {agentLabel, antigravityLabel, paneRowIcon} from './AgentLogo';
 import {awaitingApproval, panesByTab, relativeTime, isPaneRunning} from './pulse';
 import Native from '../specs/NativeFerry';
@@ -395,21 +394,20 @@ function GroupedSection({
   action,
   children,
 }: {
-  title: string;
+  title: string | React.ReactElement;
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const heading = typeof title === 'string' ? <Section>{title}</Section> : title;
   return (
     <View style={styles.group}>
       {action ? (
         <View style={s.between}>
-          <View style={s.grow}>
-            <Section>{title}</Section>
-          </View>
+          <View style={s.grow}>{heading}</View>
           {action}
         </View>
       ) : (
-        <Section>{title}</Section>
+        heading
       )}
       <InsetGroup>{children}</InsetGroup>
     </View>
@@ -1543,26 +1541,25 @@ export function Panes({
   session,
   windowID,
   nav,
+  header,
 }: {
   mac: string;
   session: string;
   windowID?: string;
   query?: string;
   nav: Nav;
+  header: (right?: React.ReactNode) => React.ReactNode;
 }) {
   usePhone();
   useI18n();
-  const {palette} = useTheme();
   const reduced = useReduceMotion();
   const w = phone.session(mac, session);
   const blocks = w?.blocks ?? [];
-  const [filter, setFilter] = useState(windowID);
   const [creation, setCreation] = useState<PaneCreation>();
   const [editing, setEditing] = useState<LayoutName>();
-  useEffect(() => setFilter(windowID), [windowID, session, mac]);
-  const tabs = panesByTab(blocks);
-  const selected = filter === windowID || tabs.some(([id]) => id === filter) ? filter : undefined;
-  const panes = selected === undefined ? blocks : blocks.filter((p) => p.window === selected);
+  const tabs = panesByTab(
+    windowID === undefined ? blocks : blocks.filter((p) => p.window === windowID),
+  );
   const online = !!phone.connections.get(mac)?.ready;
 
   async function createPane({label, command, direction}: PaneCreationFields) {
@@ -1586,12 +1583,14 @@ export function Panes({
     if (result.labelError) phone.report(Error(result.labelError));
 
     const updated = phone.session(mac, session)?.blocks ?? [];
-    if (creation.kind === 'window' && result.window_id) {
-      setFilter(result.window_id);
-      if (updated.some((p) => p.window === result.window_id)) return;
-    }
     const block = result.block_ids?.[0];
-    if (block) openPane(nav, mac, session, updated.find((p) => p.id === block) ?? {id: block});
+    const created =
+      updated.find((p) => p.id === block) ??
+      (creation.kind === 'window' && result.window_id
+        ? updated.find((p) => p.window === result.window_id)
+        : undefined);
+    if (created) openPane(nav, mac, session, created);
+    else if (block) openPane(nav, mac, session, {id: block});
   }
 
   function addPanel(window: string, anchor?: string, disabled = !online) {
@@ -1609,74 +1608,59 @@ export function Panes({
 
   return (
     <>
-      <ScrollView keyboardDismissMode="interactive" contentContainerStyle={s.body}>
-        {w && (
-          <Text style={[s.muted, {color: palette.secondary}]}>
-            {selected !== undefined && !panes.length
-              ? t('noPanesInTab')
-              : [
-                  tabs.length > 1 && selected === undefined
-                    ? t('tabCount', {count: tabs.length})
-                    : '',
-                  t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length}),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-          </Text>
-        )}
-        {w && (
-          <PaneChips
-            mac={mac}
-            session={session}
-            selected={selected ?? (tabs.length === 1 ? tabs[0][0] : '')}
-            select={(id) => {
-              animateListLayout(reduced);
-              setFilter(id || undefined);
-            }}
-            onLongPress={(id, event) => {
-              const group = tabs.find(([wid]) => wid === id)?.[1];
-              if (!group) return;
-              const name = group[0].tab || t('tab');
-              const anchor = anchorFromEvent(event);
-              openLayoutMenu(
-                name,
-                anchor,
-                () => setEditing({kind: 'tab', id, name}),
-                () =>
-                  confirmDeleteTab(
-                    mac,
-                    session,
-                    id,
-                    name,
-                    group.length,
-                    () => {
-                      if (filter === id) {
-                        animateListLayout(reduced);
-                        setFilter(undefined);
-                      }
-                    },
-                    anchor,
-                    reduced,
-                  ),
-              );
-            }}
-            onAdd={() => setCreation({kind: 'window'})}
-            addLabel={t('newWindow')}
-            addDisabled={!online}
-            choices={[
-              ...(tabs.length > 1 ? [{id: '', label: t('all'), panes: blocks}] : []),
-              ...tabs.map(([id, group]) => ({id, label: group[0].tab || t('tab'), panes: group})),
-            ]}
+      {header(
+        w && (
+          <IconButton
+            icon="plus"
+            id="panes.addTab"
+            label={t('newWindow')}
+            disabled={!online}
+            onPress={() => setCreation({kind: 'window'})}
           />
+        ),
+      )}
+      <ScrollView keyboardDismissMode="interactive" contentContainerStyle={s.body}>
+        {w && windowID !== undefined && !tabs.length && (
+          <Text style={s.muted}>{t('noPanesInTab')}</Text>
         )}
-        {w && !blocks.length && <View style={s.row}>{addPanel(selected ?? 'empty')}</View>}
-        {panesByTab(panes).map(([id, tabPanes]) => {
+        {w && !blocks.length && <View style={s.row}>{addPanel(windowID ?? 'empty')}</View>}
+        {tabs.map(([id, tabPanes]) => {
           const splitAnchor = tabPanes.find((p) => p.local !== false)?.id;
           const tabName = tabPanes[0].tab || t('tab');
+          function tabMenu(event?: GestureResponderEvent) {
+            const anchor = anchorFromEvent(event);
+            openLayoutMenu(
+              tabName,
+              anchor,
+              () => setEditing({kind: 'tab', id, name: tabName}),
+              () =>
+                confirmDeleteTab(
+                  mac,
+                  session,
+                  id,
+                  tabName,
+                  tabPanes.length,
+                  undefined,
+                  anchor,
+                  reduced,
+                ),
+            );
+          }
           return (
             <GroupedSection
               key={id}
-              title={tabName}
+              title={
+                <Pressable
+                  testID={'panes.tab.' + id}
+                  accessibilityRole="header"
+                  accessibilityLabel={tabName}
+                  accessibilityActions={[{name: 'longpress'}]}
+                  onAccessibilityAction={() => tabMenu()}
+                  onLongPress={tabMenu}
+                >
+                  <Section>{tabName}</Section>
+                </Pressable>
+              }
               action={addPanel(id, splitAnchor, !online || !splitAnchor)}
             >
               {tabPanes.map((p) => (

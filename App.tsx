@@ -160,8 +160,6 @@ function page(route: Route, nav: Nav) {
       return <Sessions mac={route.mac} nav={nav} />;
     case 'create':
       return <Create mac={route.mac} nav={nav} />;
-    case 'panes':
-      return <Panes {...route} nav={nav} />;
     case 'notice':
       return <NoticePage {...route} nav={nav} />;
   }
@@ -382,6 +380,8 @@ function Root() {
           header={header}
         />
       );
+    if (entry.route.page === 'panes')
+      return <Panes {...entry.route} nav={navigate} header={(right) => header({right})} />;
     return (
       <>
         {header()}

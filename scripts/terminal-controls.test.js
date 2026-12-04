@@ -135,7 +135,7 @@ test('DetailPage wires terminal font zoom to FerryGrid, sends ^C keycap, and rec
           focused
           loc={{mac, session, block: pane.id}}
           nav={jest.fn()}
-          header={(toggle) => toggle ?? null}
+          header={(opts) => opts?.right}
         />,
       );
     });

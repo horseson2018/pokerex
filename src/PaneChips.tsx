@@ -15,7 +15,6 @@ import {useReduceMotion} from './NavStack';
 import {awaitingApproval, isPaneRunning} from './pulse';
 import {darkPalette, haptic, useTheme} from './theme';
 import {phone} from './store';
-import {SymbolIcon} from './ui';
 import {AgentLogo, logoForAgent} from './AgentLogo';
 
 type Frame = {x: number; width: number};
@@ -31,9 +30,6 @@ export function PaneChips({
   darkSurface,
   select,
   onLongPress,
-  onAdd,
-  addLabel,
-  addDisabled = false,
 }: {
   mac: string;
   session: string;
@@ -42,9 +38,6 @@ export function PaneChips({
   darkSurface?: boolean;
   select: (id: string) => void;
   onLongPress?: (id: string, event: GestureResponderEvent) => void;
-  onAdd?: () => void;
-  addLabel?: string;
-  addDisabled?: boolean;
 }) {
   useI18n();
   const theme = useTheme();
@@ -325,28 +318,6 @@ export function PaneChips({
           </Pressable>
         );
       })}
-      {onAdd && (
-        <Pressable
-          testID="pane.chip.add"
-          accessibilityRole="button"
-          accessibilityLabel={addLabel ?? t('newPanel')}
-          accessibilityState={{disabled: addDisabled}}
-          disabled={addDisabled}
-          onPress={() => {
-            haptic('light');
-            onAdd();
-          }}
-          style={({pressed}) => [
-            styles.target,
-            styles.addTarget,
-            {opacity: addDisabled ? 0.4 : pressed ? 0.7 : 1},
-          ]}
-        >
-          <View style={[styles.addChip, {backgroundColor: palette.fillSoft}]}>
-            <SymbolIcon name="plus" size={13} color={palette.ink} />
-          </View>
-        </Pressable>
-      )}
     </ScrollView>
   );
 }
@@ -361,14 +332,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   target: {minHeight: 34, justifyContent: 'center'},
-  addTarget: {minWidth: 34, alignItems: 'center'},
-  addChip: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   chip: {
     height: 28,
     maxWidth: 164,

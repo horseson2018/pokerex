@@ -133,6 +133,15 @@ test('a detail opened inline has the expanded sessions screen immediately undern
     expect(stack()).toEqual(['home', 'list']);
     await press('session.tab.a.y');
     expect(stack()).toEqual(['home', 'list', 'detail']);
+    await press('nav.back');
+    await press('session.a');
+    expect(stack()).toEqual(['home', 'list', 'panes']);
+    expect(title()).toBe('A');
+    const addTab = screen.root
+      .findAllByProps({testID: 'panes.addTab'})
+      .find((node) => typeof node.props.onPress === 'function');
+    expect(addTab.props.accessibilityLabel).toBe(t('newWindow'));
+    expect(addTab.props.disabled).toBe(true);
   } finally {
     await act(async () => {
       screen?.unmount();
@@ -170,7 +179,9 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     expect(button('session.tab.a.x')).toBeUndefined();
     await press('session.tabs.a');
     expect(button('session.tab.a.x').props.accessibilityLabel).toBe('同名标签');
-    expect(button('session.tab.a.x').props.accessibilityValue.text).toBe(t('paneCount', {count: 2}));
+    expect(button('session.tab.a.x').props.accessibilityValue.text).toBe(
+      t('paneCount', {count: 2}),
+    );
     expect(button('session.tab.a.y')).toBeDefined();
     expect(button('session.tab.b.x')).toBeUndefined();
     await press('session.tabs.b');
@@ -186,7 +197,8 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     await press('session.tab.a.x');
     expect(nav).not.toHaveBeenCalled();
     expect(rows()).toEqual(['A', '同名标签', 'one', 'three', '同名标签', 'B', '同名标签', 'Empty']);
-    const icon = (id) => screen.root.findAllByType(Row).find((row) => row.props.id === id).props.icon;
+    const icon = (id) =>
+      screen.root.findAllByType(Row).find((row) => row.props.id === id).props.icon;
     expect(icon('session.pane.a.three').props.agent).toBe('agy');
     expect(button('session.pane.a.three').props.accessibilityValue.text).toBe('Antigravity');
     expect(icon('session.tab.a.y').props.agent).toBe('claude');
@@ -205,7 +217,7 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
       loc: {session: 'b', block: 'four'},
     });
     await act(async () => {
-      screen.update(<Panes {...all} nav={nav} />);
+      screen.update(<Panes {...all} nav={nav} header={(right) => right} />);
     });
     expect(rows()).toEqual(['one', 'three', 'two']);
     expect(screen.root.findAllByType(Row).map((row) => row.props.icon.props.agent)).toEqual([
@@ -260,7 +272,7 @@ async function withPaneList(session, run) {
   let screen;
   try {
     await act(async () => {
-      screen = create(<Panes mac={mac} session={session.id} nav={nav} />);
+      screen = create(<Panes mac={mac} session={session.id} nav={nav} header={(right) => right} />);
     });
     const control = (testID, event = 'onPress') =>
       screen.root
@@ -279,14 +291,15 @@ async function withPaneList(session, run) {
   }
 }
 
-test('new window is available with one tab and switches to the returned window', async () => {
+test('the header adds a tab and opens its first pane while keeping all groups in the list', async () => {
   await withPaneList(sessions[1], async ({control, press, name, rpc, refresh, setBlocks, nav}) => {
     const created = {...pane('created', 'new-window'), tab: 'Work'};
     rpc.mockResolvedValue({window_id: created.window, block_ids: [created.id]});
     refresh.mockImplementation(() => setBlocks([...sessions[1].blocks, created]));
-    expect(control('pane.chip.x')).toBeDefined();
-    expect(control('pane.chip.add').props.accessibilityLabel).toBe(t('newWindow'));
-    await press('pane.chip.add');
+    expect(control('pane.chip.x')).toBeUndefined();
+    expect(control('pane.chip.add')).toBeUndefined();
+    expect(control('panes.addTab').props.accessibilityLabel).toBe(t('newWindow'));
+    await press('panes.addTab');
     await name(' Work ');
     await press('panes.create.program.codex');
     await press('panes.create.submit');
@@ -297,9 +310,12 @@ test('new window is available with one tab and switches to the returned window',
       command: 'codex',
     });
     expect(refresh).toHaveBeenCalledWith('pane-creation');
-    expect(control('pane.chip.new-window').props.accessibilityState.selected).toBe(true);
-    expect(control('panes.addPanel.x')).toBeUndefined();
-    expect(nav).not.toHaveBeenCalled();
+    expect(control('panes.addPanel.new-window')).toBeDefined();
+    expect(control('panes.addPanel.x')).toBeDefined();
+    expect(nav).toHaveBeenCalledWith(
+      {page: 'detail', loc: expect.objectContaining({session: 'b', block: created.id})},
+      false,
+    );
   });
 });
 
@@ -345,7 +361,7 @@ test('panel creation keeps the form on failure and opens the resulting split aft
 });
 
 test.each([
-  ['pane.chip.add', 'rexNewWindow', {}],
+  ['panes.addTab', 'rexNewWindow', {}],
   ['panes.addPanel.empty', 'rexSplitPane', {direction: 'right'}],
 ])('empty sessions can create a first pane through %s', async (button, kind, extra) => {
   await withPaneList(sessions[2], async ({press, rpc, refresh, nav}) => {
@@ -414,7 +430,7 @@ test('list pages omit edit buttons and delete via long-press context menu confir
     });
 
     await act(async () => {
-      screen.update(<Panes mac={mac} session="a" nav={nav} />);
+      screen.update(<Panes mac={mac} session="a" nav={nav} header={(right) => right} />);
     });
     expect(control('panes.edit')).toBeUndefined();
     expect(control('panes.deleteSession')).toBeUndefined();
@@ -423,7 +439,7 @@ test('list pages omit edit buttons and delete via long-press context menu confir
     await act(async () => {
       paneRow.props.long();
     });
-    await longPress('pane.chip.x');
+    await longPress('panes.tab.x');
     expect(operation).toHaveBeenNthCalledWith(4, mac, 'rexClosePane', {
       session: 'a',
       block: 'two',
@@ -448,7 +464,7 @@ test('list pages omit edit buttons and delete via long-press context menu confir
       await act(async () => field.props.onChangeText(newName));
       await press('rename.save');
     }
-    await longPress('pane.chip.x');
+    await longPress('panes.tab.x');
     await renameFromMenu('同名标签', '同名标签', ' Review tab ');
     expect(operation).toHaveBeenNthCalledWith(6, mac, 'rexRenameWindow', {
       session: 'a',

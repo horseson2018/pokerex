@@ -1525,6 +1525,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                   enteringReply={enteringReply}
                   focusTurn={chatHit?.turn}
                   focusKey={chatHit ? chatHit.anchor + ':' + chatHit.start : ''}
+                  searching={showChatSearch}
                   query={showChatSearch ? chatQuery : ''}
                   activeAnchor={chatHit?.anchor}
                   pending={{

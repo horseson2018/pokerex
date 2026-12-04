@@ -1,11 +1,22 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {ScrollView, type NativeScrollEvent, type NativeSyntheticEvent} from 'react-native';
+import {
+  Keyboard,
+  ScrollView,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import {atLatest, locateRow, restoreY, type ChatPosition, type RowBox} from './reading';
 import {phone} from './store';
 
 type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 
-export function useChatPosition(mac: string, storageKey: string, focused: boolean, tail: string) {
+export function useChatPosition(
+  mac: string,
+  storageKey: string,
+  focused: boolean,
+  tail: string,
+  searching = false,
+) {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [initial] = useState(() => phone.get<ChatPosition>(storageKey, atLatest));
   const position = useRef(initial);
@@ -110,6 +121,31 @@ export function useChatPosition(mac: string, storageKey: string, focused: boolea
     moving.current = false;
     save();
   }
+  const scrollToEnd = useCallback(
+    (animated: boolean) => {
+      moving.current = false;
+      position.current = atLatest;
+      setUnread(false);
+      setAway(false);
+      save();
+      cancelAnimationFrame(frame.current);
+      frame.current = requestAnimationFrame(() => {
+        if (!visible.current || moving.current) return;
+        scroll.current?.scrollToEnd({animated});
+      });
+    },
+    [save],
+  );
+  useEffect(() => {
+    if (!focused || searching || typeof Keyboard?.addListener !== 'function') return;
+    const onShow = () => scrollToEnd(true);
+    const willShow = Keyboard.addListener('keyboardWillShow', onShow);
+    const didShow = Keyboard.addListener('keyboardDidShow', onShow);
+    return () => {
+      willShow.remove();
+      didShow.remove();
+    };
+  }, [focused, searching, scrollToEnd]);
   function latest() {
     moving.current = false;
     position.current = atLatest;

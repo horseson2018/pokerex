@@ -1,6 +1,6 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
-import {Animated, Image, Linking, StyleSheet, Text} from 'react-native';
+import {Animated, Image, Keyboard, Linking, ScrollView, StyleSheet, Text} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {contextMenu} from '../src/ContextMenu';
 import {ChatBubble, ChatReduceMotion} from '../src/ChatBubble';
@@ -649,5 +649,60 @@ test('LocalBubble with images renders thumbnails without image count captions in
   } finally {
     if (screen) await act(async () => screen.unmount());
     syncLanguage('system');
+  }
+});
+
+test('Timeline scrolls to latest when keyboard opens unless chat search is active', async () => {
+  const listeners = new Map();
+  const addSpy = jest.spyOn(Keyboard, 'addListener').mockImplementation((event, handler) => {
+    listeners.set(event, handler);
+    return {
+      remove: () => {
+        if (listeners.get(event) === handler) listeners.delete(event);
+      },
+    };
+  });
+  const scrollToEnd = jest.fn();
+  const raf = global.requestAnimationFrame;
+  global.requestAnimationFrame = (cb) => {
+    cb(0);
+    return 1;
+  };
+  let screen;
+  const props = {
+    mac: 'kb-mac',
+    storageKey: 'kb-scroll-test',
+    focused: true,
+    canLoad: false,
+    activity: '',
+    older: () => {},
+    requests: null,
+    turns: [{id: 't1', items: [{id: 'u1', type: 'userMessage', text: 'hello'}]}],
+  };
+  try {
+    await act(async () => {
+      screen = create(<Timeline {...props} searching={false} />);
+    });
+    const scrollNode = screen.root.findByType(ScrollView);
+    scrollNode.instance.scrollToEnd = scrollToEnd;
+    scrollToEnd.mockClear();
+
+    await act(async () => {
+      listeners.get('keyboardWillShow')?.();
+      listeners.get('keyboardDidShow')?.();
+    });
+    expect(scrollToEnd).toHaveBeenCalledWith({animated: true});
+    expect(scrollToEnd).toHaveBeenCalledTimes(2);
+
+    scrollToEnd.mockClear();
+    await act(async () => {
+      screen.update(<Timeline {...props} searching />);
+    });
+    expect(listeners.has('keyboardWillShow')).toBe(false);
+    expect(listeners.has('keyboardDidShow')).toBe(false);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+    addSpy.mockRestore();
+    global.requestAnimationFrame = raf;
   }
 });

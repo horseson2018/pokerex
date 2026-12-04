@@ -1015,6 +1015,7 @@ export function Timeline({
   enteringReply,
   focusTurn,
   focusKey = '',
+  searching = false,
   query = '',
   activeAnchor,
   topInset = 0,
@@ -1036,6 +1037,7 @@ export function Timeline({
   enteringReply?: ReplyIdentity;
   focusTurn?: string;
   focusKey?: string;
+  searching?: boolean;
   query?: string;
   activeAnchor?: string;
   topInset?: number;
@@ -1096,6 +1098,7 @@ export function Timeline({
     storageKey,
     focused,
     (tail ? JSON.stringify(tail) : '') + activity,
+    searching,
   );
   const reveal = reading.reveal;
   useEffect(() => {

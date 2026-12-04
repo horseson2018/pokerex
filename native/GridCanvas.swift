@@ -454,6 +454,9 @@ private final class TTYField: UITextView {
   private var owner = ""
   private var restoreOffset: CGPoint?
   private var lastReport: CFTimeInterval = 0
+  private var lastBoundsHeight: CGFloat = 0
+  private var pinBottomUntil: CFTimeInterval = 0
+  private var keyboardObservers: [NSObjectProtocol] = []
 
   private func resolvedMode(for grid: Grid?) -> WidthMode {
     guard widthMode == .auto else { return widthMode }
@@ -494,8 +497,33 @@ private final class TTYField: UITextView {
     return CGSize(width: min(512, columns), height: min(256, rows))
   }
 
+  private var isVisibleOnScreen: Bool {
+    guard window != nil, !isHidden, alpha > 0.01 else { return false }
+    var current: UIView? = superview
+    while let view = current {
+      if view.isHidden || view.alpha <= 0.01 { return false }
+      current = view.superview
+    }
+    return true
+  }
+
+  private func scrollToBottom(animated: Bool) {
+    guard canvas.grid != nil, bounds.height > 0 else { return }
+    let maxY = max(0, contentSize.height * zoomScale - bounds.height)
+    if abs(contentOffset.y - maxY) > 0.5 {
+      setContentOffset(CGPoint(x: contentOffset.x, y: maxY), animated: animated)
+    }
+    if activeMode == .reflow { updateCanvasFrame() }
+    reportPosition()
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
+    let oldHeight = lastBoundsHeight
+    let wasAtBottom =
+      oldHeight > 0 && contentSize.height > 0
+      && (contentSize.height * zoomScale - oldHeight - contentOffset.y) <= max(24, canvas.row * 2)
+    lastBoundsHeight = bounds.height
     if !owner.isEmpty, let size = viewportSize, reportedViewport != size {
       reportedViewport = size
       viewportChanged?(owner, Int(size.width), Int(size.height))
@@ -505,6 +533,11 @@ private final class TTYField: UITextView {
       updateGridLayout()
     }
     restorePosition()
+    if !isDragging && !isDecelerating
+      && (CACurrentMediaTime() < pinBottomUntil || (oldHeight > bounds.height + 1 && wasAtBottom))
+    {
+      scrollToBottom(animated: false)
+    }
     if activeMode == .reflow { updateCanvasFrame() }
   }
 
@@ -556,7 +589,12 @@ private final class TTYField: UITextView {
 
   @objc func keyboard(_ enabled: Bool) {
     if enabled && window != nil {
+      pinBottomUntil = max(pinBottomUntil, CACurrentMediaTime() + 0.75)
       field.becomeFirstResponder()
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.isVisibleOnScreen else { return }
+        self.scrollToBottom(animated: true)
+      }
     } else {
       field.resignFirstResponder()
       field.text = ""
@@ -609,6 +647,30 @@ private final class TTYField: UITextView {
     field.delegate = self
     field.emptyDelete = { [weak self] in self?.committed?("\u{7f}") }
     addSubview(field)
+    let center = NotificationCenter.default
+    keyboardObservers = [
+      center.addObserver(
+        forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        guard let self, self.isVisibleOnScreen else { return }
+        self.pinBottomUntil = max(self.pinBottomUntil, CACurrentMediaTime() + 0.75)
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.isVisibleOnScreen else { return }
+          self.scrollToBottom(animated: true)
+        }
+      },
+      center.addObserver(
+        forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        guard let self, self.isVisibleOnScreen else { return }
+        self.pinBottomUntil = max(self.pinBottomUntil, CACurrentMediaTime() + 0.45)
+        self.scrollToBottom(animated: true)
+      },
+    ]
+  }
+  deinit {
+    let center = NotificationCenter.default
+    for observer in keyboardObservers { center.removeObserver(observer) }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:)") }
 
@@ -735,6 +797,11 @@ private final class TTYField: UITextView {
     contentSize = CGSize(width: contentWidth, height: CGFloat(grid?.rows ?? 0) * canvas.row)
     if activeMode != .original && contentOffset.x != 0 {
       setContentOffset(CGPoint(x: 0, y: contentOffset.y), animated: false)
+    }
+    if restoreOffset == nil && !isDragging && !isDecelerating
+      && CACurrentMediaTime() < pinBottomUntil
+    {
+      scrollToBottom(animated: false)
     }
     updateCanvasFrame()
     canvas.setNeedsDisplay()

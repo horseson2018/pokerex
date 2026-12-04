@@ -1,5 +1,5 @@
 import {dictionaries, getLocale, localizeError, localizeMessage, t, useI18n} from './i18n';
-import React, {memo, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import React, {createContext, memo, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Linking,
   Pressable,
@@ -12,6 +12,7 @@ import {
 import Native from '../specs/NativeFerry';
 import type {RowBox} from './reading';
 import {useChatPosition} from './useChatPosition';
+import {hitInItem, splitMarks} from './chatSearch';
 import type {Approval, Detail, Item, MediaRef, ScreenPrompt, Turn} from './types';
 import {
   bubblePosition,
@@ -49,6 +50,30 @@ interface Block {
   depth: number;
   runs?: Run[];
 }
+const ChatQuery = createContext<{query: string; activeTurn?: string; activeAnchor?: string}>({
+  query: '',
+});
+function useMark(active = false) {
+  const {query} = useContext(ChatQuery);
+  const {palette, dark} = useTheme();
+  return (text: string) => {
+    if (!query) return text;
+    const parts = splitMarks(text, query);
+    if (!parts.some((part) => part.mark)) return text;
+    const highlight = active
+      ? [styles.match, {backgroundColor: palette.ink, color: palette.canvas}]
+      : [styles.match, {backgroundColor: dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.10)'}];
+    return parts.map((part, index) =>
+      part.mark ? (
+        <Text key={index} style={highlight}>
+          {part.text}
+        </Text>
+      ) : (
+        part.text
+      ),
+    );
+  };
+}
 const markdownCache = new Map<string, Block[]>();
 const plain = (text: string) =>
   !!text && !/^\s/.test(text) && !/[\n\r!-/\x3a-\x40\x5b-`{-~]/.test(text);
@@ -57,13 +82,16 @@ const Markdown = memo(function MarkdownBody({
   menu,
   imageLinks,
   openImage,
+  active = false,
 }: {
   text: string;
   menu: (event?: GestureResponderEvent) => void;
   imageLinks?: Record<string, MediaRef>;
   openImage?: (media: MediaRef) => void;
+  active?: boolean;
 }) {
   const {palette} = useTheme();
+  const mark = useMark(active);
   const [parsed, setParsed] = useState<{text: string; blocks: Block[]} | undefined>();
   const resolveLinkMedia = (link: string): MediaRef | undefined => {
     if (!link || !imageLinks) return undefined;
@@ -95,7 +123,7 @@ const Markdown = memo(function MarkdownBody({
   if (!blocks)
     return (
       <Text onLongPress={menu} style={[s.text, {color: palette.ink}]}>
-        {text}
+        {mark(text)}
       </Text>
     );
   return (
@@ -112,7 +140,7 @@ const Markdown = memo(function MarkdownBody({
           }}
         >
           {b.kind === 'code' ? (
-            <CodeBlock menu={menu} language={b.language} body={b.body || ''} />
+            <CodeBlock menu={menu} language={b.language} body={b.body || ''} active={active} />
           ) : b.kind === 'hr' ? (
             <View style={{height: StyleSheet.hairlineWidth, backgroundColor: palette.hair}} />
           ) : (
@@ -145,7 +173,7 @@ const Markdown = memo(function MarkdownBody({
                       textDecorationLine: r.link ? 'underline' : undefined,
                     }}
                   >
-                    {r.text}
+                    {mark(r.text)}
                   </Text>
                 );
               })}
@@ -160,13 +188,16 @@ function CodeBlock({
   language,
   body,
   menu,
+  active = false,
 }: {
   language?: string;
   body: string;
   menu: (event?: GestureResponderEvent) => void;
+  active?: boolean;
 }) {
   useI18n();
   const {palette} = useTheme();
+  const mark = useMark(active);
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -198,7 +229,7 @@ function CodeBlock({
         showsHorizontalScrollIndicator={false}
       >
         <Text onLongPress={menu} style={[styles.mono, {color: palette.ink}]}>
-          {body}
+          {mark(body)}
         </Text>
       </ScrollView>
     </View>
@@ -257,9 +288,10 @@ function toolKind(item: Item): {icon: string; group: string; short: string} {
     short: firstLine && firstLine !== item.type ? `${item.type} · ${firstLine}` : item.type,
   };
 }
-function ToolDetailBody({item}: {item: Item}) {
+function ToolDetailBody({item, active = false}: {item: Item; active?: boolean}) {
   useI18n();
   const {palette} = useTheme();
+  const mark = useMark(active);
   const {mac, openImage} = useContext(MessageActions);
   const files = item.files || [];
   const mono = [styles.mono, {color: palette.ink}];
@@ -280,12 +312,12 @@ function ToolDetailBody({item}: {item: Item}) {
       )}
       {!!item.text && (
         <Text selectable style={mono}>
-          {item.text}
+          {mark(item.text)}
         </Text>
       )}
       {!!item.output && (
         <Text selectable style={mono}>
-          {item.output}
+          {mark(item.output)}
         </Text>
       )}
       {item.exitCode != null && (
@@ -296,11 +328,11 @@ function ToolDetailBody({item}: {item: Item}) {
       {files.map((f) => (
         <View key={f.path} style={{gap: 4}}>
           <Text selectable style={[styles.byline, {color: palette.ink}]}>
-            {f.path}
+            {mark(f.path)}
           </Text>
           {!!f.diff && (
             <Text selectable style={mono}>
-              {f.diff}
+              {mark(f.diff)}
             </Text>
           )}
         </View>
@@ -324,16 +356,21 @@ function ToolDisclosure({
   summary,
   icon = 'terminal',
   failed = false,
+  reveal = false,
   children,
 }: {
   summary: string;
   icon?: string;
   failed?: boolean;
+  reveal?: boolean;
   children: React.ReactNode;
 }) {
   useI18n();
   const {palette} = useTheme();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (reveal) setOpen(true);
+  }, [reveal]);
   const failure = toolFailure(failed ? 1 : 0);
   return (
     <View style={[styles.tool, !open && styles.closedTool, {backgroundColor: palette.fillSoft}]}>
@@ -363,17 +400,28 @@ function ToolDisclosure({
   );
 }
 const ToolGroup = memo(
-  function ToolGroupBody({items}: {items: Item[]}) {
+  function ToolGroupBody({items, revealAnchor}: {items: Item[]; revealAnchor?: string}) {
     useI18n();
     const {palette} = useTheme();
     const [open, setOpen] = useState(false);
     const [expandedId, setExpandedId] = useState<string | null>(null);
+    const revealed = items.find((item) => hitInItem(revealAnchor, item.id));
+    useEffect(() => {
+      if (!revealed) return;
+      setOpen(true);
+      setExpandedId(revealed.id);
+    }, [revealed]);
     if (items.length === 1) {
       const only = items[0];
       const info = toolKind(only);
       return (
-        <ToolDisclosure summary={info.short} icon={info.icon} failed={toolFailed(only)}>
-          <ToolDetailBody item={only} />
+        <ToolDisclosure
+          summary={info.short}
+          icon={info.icon}
+          failed={toolFailed(only)}
+          reveal={!!revealed}
+        >
+          <ToolDetailBody item={only} active={!!revealed} />
         </ToolDisclosure>
       );
     }
@@ -454,7 +502,7 @@ const ToolGroup = memo(
                   </Pressable>
                   {itemOpen && (
                     <View style={styles.toolOutput}>
-                      <ToolDetailBody item={item} />
+                      <ToolDetailBody item={item} active={revealed?.id === item.id} />
                     </View>
                   )}
                 </View>
@@ -467,16 +515,18 @@ const ToolGroup = memo(
   },
   (a, b) =>
     a.items.length === b.items.length &&
+    a.revealAnchor === b.revealAnchor &&
     a.items.every(
       (item, i) => item === b.items[i] || JSON.stringify(item) === JSON.stringify(b.items[i]),
     ),
 );
 
-function UserText({text}: {text: string}) {
+function UserText({text, active = false}: {text: string; active?: boolean}) {
   useI18n();
   const {palette} = useTheme();
+  const mark = useMark(active);
   const body = [s.text, {color: palette.chatUserInk}];
-  if (!text.includes('[图片]')) return <Text style={body}>{text}</Text>;
+  if (!text.includes('[图片]')) return <Text style={body}>{mark(text)}</Text>;
   return (
     <View style={styles.userParts}>
       {text.split(/(\[图片\])/).map((part, i) =>
@@ -486,7 +536,7 @@ function UserText({text}: {text: string}) {
           </View>
         ) : part ? (
           <Text key={i} style={body}>
-            {part}
+            {mark(part)}
           </Text>
         ) : null,
       )}
@@ -556,10 +606,12 @@ const ChatItem = memo(
     item,
     position,
     enter,
+    active = false,
   }: {
     item: Item;
     position: BubblePosition;
     enter: boolean;
+    active?: boolean;
   }) {
     useI18n();
     const {mac, macHost, openImage} = useContext(MessageActions);
@@ -573,7 +625,13 @@ const ChatItem = memo(
       return (
         <ChatBubble side="assistant" enter={enter} backgroundMenu={menu}>
           {!!text.trim() && (
-            <Markdown text={text} menu={menu} imageLinks={item.imageLinks} openImage={openImage} />
+            <Markdown
+              text={text}
+              menu={menu}
+              imageLinks={item.imageLinks}
+              openImage={openImage}
+              active={active}
+            />
           )}
           {!!item.images?.length && (
             <View style={styles.mediaGallery}>
@@ -612,19 +670,21 @@ const ChatItem = memo(
             ))}
           </View>
         )}
-        <UserText text={text} />
+        <UserText text={text} active={active} />
       </UserBubble>
     );
   },
   (a, b) =>
     a.position === b.position &&
     a.enter === b.enter &&
+    a.active === b.active &&
     (a.item === b.item || JSON.stringify(a.item) === JSON.stringify(b.item)),
 );
 
 export function StreamReply({text, enter}: {text: string; enter: boolean}) {
   const {t: translate} = useI18n();
   const {palette} = useTheme();
+  const mark = useMark();
   const menu = useMessageMenu(text, 'left');
   return (
     <ChatBubble side="assistant" enter={enter} backgroundMenu={menu}>
@@ -634,7 +694,7 @@ export function StreamReply({text, enter}: {text: string; enter: boolean}) {
         accessibilityLabel={translate('originalSessionRunning')}
         style={[s.text, {color: palette.ink}]}
       >
-        {text}
+        {mark(text)}
       </Text>
     </ChatBubble>
   );
@@ -730,6 +790,8 @@ const TurnRow = memo(
     spaced,
     enteringId,
     timeLabel,
+    highlighted,
+    revealAnchor,
   }: {
     turn: Turn;
     measure: (id: string, box: RowBox) => void;
@@ -738,20 +800,27 @@ const TurnRow = memo(
     spaced: boolean;
     enteringId?: string;
     timeLabel?: string;
+    highlighted?: boolean;
+    revealAnchor?: string;
   }) {
     useI18n();
     const {palette} = useTheme();
+    const markDiff = useMark(highlighted && revealAnchor === ':diff');
+    const markError = useMark(highlighted && revealAnchor === ':error');
     const segments = segmentTurnItems(turn.items);
     return (
       <View
         collapsable={false}
+        testID={highlighted ? 'chat.search.hit' : undefined}
         onLayout={(e) => measure(turn.id, e.nativeEvent.layout)}
-        style={
+        style={[
           spaced &&
-          (!timeLabel && previousUser && userSegment(segments[0])
-            ? styles.tightGap
-            : styles.messageGap)
-        }
+            (!timeLabel && previousUser && userSegment(segments[0])
+              ? styles.tightGap
+              : styles.messageGap),
+          highlighted && styles.searchHit,
+          highlighted && {borderLeftColor: palette.ink},
+        ]}
       >
         {!!timeLabel && (
           <Text testID="chat.turn.endedAt" style={[styles.turnTime, {color: palette.muted}]}>
@@ -771,18 +840,23 @@ const TurnRow = memo(
                   item={seg.item}
                   position={bubblePosition(previous, next)}
                   enter={enteringId === seg.item.id}
+                  active={highlighted && hitInItem(revealAnchor, seg.item.id)}
                 />
               ) : (
-                <ToolGroup items={seg.items} />
+                <ToolGroup items={seg.items} revealAnchor={revealAnchor} />
               )}
             </View>
           );
         })}
         {!!turn.diff && (
           <View style={segments.length > 0 && styles.messageGap}>
-            <ToolDisclosure summary={t('turnPatch')} icon="pencil">
+            <ToolDisclosure
+              summary={t('turnPatch')}
+              icon="pencil"
+              reveal={revealAnchor === ':diff'}
+            >
               <Text selectable style={[styles.mono, {color: palette.ink}]}>
-                {turn.diff}
+                {markDiff(turn.diff)}
               </Text>
             </ToolDisclosure>
           </View>
@@ -795,7 +869,7 @@ const TurnRow = memo(
               (!!turn.diff || segments.length > 0) && styles.messageGap,
             ]}
           >
-            {localizeError(turn.error)}
+            {markError(localizeError(turn.error))}
           </Text>
         )}
       </View>
@@ -808,6 +882,8 @@ const TurnRow = memo(
     a.spaced === b.spaced &&
     a.enteringId === b.enteringId &&
     a.timeLabel === b.timeLabel &&
+    a.highlighted === b.highlighted &&
+    a.revealAnchor === b.revealAnchor &&
     (a.turn === b.turn || JSON.stringify(a.turn) === JSON.stringify(b.turn)),
 );
 export const decideLabel = (c: string) =>
@@ -932,6 +1008,10 @@ export function Timeline({
   requests,
   pending,
   enteringReply,
+  focusTurn,
+  focusKey = '',
+  query = '',
+  activeAnchor,
   children,
 }: {
   mac: string;
@@ -947,6 +1027,10 @@ export function Timeline({
     render: (message: LocalMessage, position: BubblePosition) => React.ReactNode;
   };
   enteringReply?: ReplyIdentity;
+  focusTurn?: string;
+  focusKey?: string;
+  query?: string;
+  activeAnchor?: string;
   children?: React.ReactNode;
 }) {
   useI18n();
@@ -977,91 +1061,104 @@ export function Timeline({
     focused,
     (tail ? JSON.stringify(tail) : '') + activity,
   );
+  const reveal = reading.reveal;
+  useEffect(() => {
+    if (focusTurn) reveal(focusTurn);
+  }, [focusTurn, focusKey, reveal]);
+  const searchContext = useMemo(
+    () => ({query: query.trim(), activeTurn: focusTurn, activeAnchor}),
+    [query, focusTurn, activeAnchor],
+  );
   return (
-    <ChatReduceMotion.Provider value={reduced}>
-      <View style={s.grow}>
-        <ScrollView
-          ref={reading.scroll}
-          testID="chat.timeline"
-          keyboardDismissMode="interactive"
-          keyboardShouldPersistTaps="handled"
-          scrollEventThrottle={16}
-          maintainVisibleContentPosition={{minIndexForVisible: 1}}
-          onLayout={reading.restore}
-          onScrollBeginDrag={reading.begin}
-          onScroll={reading.observe}
-          onScrollEndDrag={reading.end}
-          onMomentumScrollBegin={reading.begin}
-          onMomentumScrollEnd={reading.end}
-          onContentSizeChange={reading.restore}
-          contentContainerStyle={styles.timelineContent}
-        >
-          <View collapsable={false}>
-            {canLoad && <Button label={t('loadEarlierMessages')} onPress={older} />}
-          </View>
-          {rows.map((turn, i) => (
-            <TurnRow
-              key={turn.id}
-              turn={turn}
-              measure={reading.measure}
-              timeLabel={timeLabels[i]}
-              previousUser={!timeLabels[i] && endsInUser(rows[i - 1])}
-              nextUser={
-                endsInUser(turn) &&
-                (i === rows.length - 1
-                  ? joinsPending
-                  : !timeLabels[i + 1] && isUser(rows[i + 1].items.find(isVisibleItem)))
-              }
-              spaced={i > 0 || canLoad}
-              enteringId={enteringReply?.turn === turn.id ? enteringReply.id : undefined}
-            />
-          ))}
-          {requests && (
-            <View style={[styles.requests, (rows.length > 0 || canLoad) && styles.messageGap]}>
-              {requests}
+    <ChatQuery.Provider value={searchContext}>
+      <ChatReduceMotion.Provider value={reduced}>
+        <View style={s.grow}>
+          <ScrollView
+            ref={reading.scroll}
+            testID="chat.timeline"
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={16}
+            maintainVisibleContentPosition={{minIndexForVisible: 1}}
+            onLayout={reading.restore}
+            onScrollBeginDrag={reading.begin}
+            onScroll={reading.observe}
+            onScrollEndDrag={reading.end}
+            onMomentumScrollBegin={reading.begin}
+            onMomentumScrollEnd={reading.end}
+            onContentSizeChange={reading.restore}
+            contentContainerStyle={styles.timelineContent}
+          >
+            <View collapsable={false}>
+              {canLoad && <Button label={t('loadEarlierMessages')} onPress={older} />}
+            </View>
+            {rows.map((turn, i) => (
+              <TurnRow
+                key={turn.id}
+                turn={turn}
+                measure={reading.measure}
+                timeLabel={timeLabels[i]}
+                previousUser={!timeLabels[i] && endsInUser(rows[i - 1])}
+                nextUser={
+                  endsInUser(turn) &&
+                  (i === rows.length - 1
+                    ? joinsPending
+                    : !timeLabels[i + 1] && isUser(rows[i + 1].items.find(isVisibleItem)))
+                }
+                spaced={i > 0 || canLoad}
+                enteringId={enteringReply?.turn === turn.id ? enteringReply.id : undefined}
+                highlighted={focusTurn === turn.id}
+                revealAnchor={focusTurn === turn.id ? activeAnchor : undefined}
+              />
+            ))}
+            {requests && (
+              <View style={[styles.requests, (rows.length > 0 || canLoad) && styles.messageGap]}>
+                {requests}
+              </View>
+            )}
+            {pending?.messages.map((message, i) => (
+              <View
+                key={message.id}
+                style={
+                  i > 0 || joinsPending
+                    ? styles.tightGap
+                    : (rows.length > 0 || !!requests || canLoad) && styles.messageGap
+                }
+              >
+                {pending.render(
+                  message,
+                  bubblePosition(i > 0 || joinsPending, i + 1 < pending.messages.length),
+                )}
+              </View>
+            ))}
+            {children && (
+              <View
+                style={[
+                  (rows.length > 0 || !!pending?.messages.length || !!requests) &&
+                    styles.messageGap,
+                  styles.activity,
+                ]}
+              >
+                {children}
+              </View>
+            )}
+          </ScrollView>
+          {(reading.away || reading.unread) && (
+            <View style={styles.latest}>
+              <IconButton
+                id="chat.latest"
+                icon="arrow.down"
+                primary
+                size={38}
+                badge={reading.unread}
+                label={reading.unread ? t('newMessagesJumpToLatest') : t('jumpToLatest')}
+                onPress={reading.latest}
+              />
             </View>
           )}
-          {pending?.messages.map((message, i) => (
-            <View
-              key={message.id}
-              style={
-                i > 0 || joinsPending
-                  ? styles.tightGap
-                  : (rows.length > 0 || !!requests || canLoad) && styles.messageGap
-              }
-            >
-              {pending.render(
-                message,
-                bubblePosition(i > 0 || joinsPending, i + 1 < pending.messages.length),
-              )}
-            </View>
-          ))}
-          {children && (
-            <View
-              style={[
-                (rows.length > 0 || !!pending?.messages.length || !!requests) && styles.messageGap,
-                styles.activity,
-              ]}
-            >
-              {children}
-            </View>
-          )}
-        </ScrollView>
-        {(reading.away || reading.unread) && (
-          <View style={styles.latest}>
-            <IconButton
-              id="chat.latest"
-              icon="arrow.down"
-              primary
-              size={38}
-              badge={reading.unread}
-              label={reading.unread ? t('newMessagesJumpToLatest') : t('jumpToLatest')}
-              onPress={reading.latest}
-            />
-          </View>
-        )}
-      </View>
-    </ChatReduceMotion.Provider>
+        </View>
+      </ChatReduceMotion.Provider>
+    </ChatQuery.Provider>
   );
 }
 
@@ -1120,6 +1217,12 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     fontVariant: ['tabular-nums'],
   },
+  searchHit: {
+    borderLeftWidth: 2,
+    paddingLeft: 8,
+    marginLeft: -10,
+  },
+  match: {fontWeight: '700', textDecorationLine: 'underline', borderRadius: 3},
   requests: {gap: 10},
   activity: {gap: 8},
   byline: {fontWeight: '600', fontSize: 14},

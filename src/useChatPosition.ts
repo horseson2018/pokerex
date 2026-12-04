@@ -31,12 +31,47 @@ export function useChatPosition(mac: string, storageKey: string, focused: boolea
         });
     });
   }, [boxes]);
+  const pendingReveal = useRef<string | undefined>(undefined);
+  const revealUntil = useRef(0);
+  const reveal = useCallback(
+    (id: string) => {
+      pendingReveal.current = id;
+      revealUntil.current = Date.now() + 400;
+      const box = boxes.get(id);
+      if (!box) return;
+      moving.current = false;
+      position.current = {
+        follow: false,
+        y: box.y,
+        turn: id,
+        within: 0,
+        unread: position.current.unread,
+      };
+      setAway(true);
+      cancelAnimationFrame(frame.current);
+      scroll.current?.scrollTo({y: Math.max(0, box.y - 8), animated: true});
+    },
+    [boxes],
+  );
   const measure = useCallback(
     (id: string, box: RowBox) => {
+      const prev = boxes.get(id);
       boxes.set(id, box);
+      if (pendingReveal.current === id) {
+        if (!prev) {
+          reveal(id);
+          return;
+        }
+        if (Date.now() <= revealUntil.current && Math.abs(prev.y - box.y) > 2) {
+          position.current = {...position.current, y: box.y, within: 0};
+          scroll.current?.scrollTo({y: Math.max(0, box.y - 8), animated: false});
+          return;
+        }
+        if (Date.now() > revealUntil.current) pendingReveal.current = undefined;
+      }
       if (id === position.current.turn) restore();
     },
-    [boxes, restore],
+    [boxes, restore, reveal],
   );
   const save = useCallback(() => {
     phone.saveReading(mac, storageKey, position.current);
@@ -84,5 +119,5 @@ export function useChatPosition(mac: string, storageKey: string, focused: boolea
     cancelAnimationFrame(frame.current);
     scroll.current?.scrollToEnd({animated: true});
   }
-  return {scroll, measure, restore, begin, observe, end, unread, away, latest};
+  return {scroll, measure, restore, reveal, begin, observe, end, unread, away, latest};
 }

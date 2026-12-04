@@ -39,6 +39,7 @@ import {
   type WidthMode,
 } from './types';
 import {sendBoundary, waitingForReply, type Echo, type LocalMessage} from './outbox';
+import {clampHit, findChatHits} from './chatSearch';
 import {panesByTab} from './pulse';
 import {PaneChips} from './PaneChips';
 import {LocalBubble, ThinkingIndicator} from './SendFeedback';
@@ -332,6 +333,24 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   const sameTab = session?.blocks.filter((p) => p.window === pane.window) ?? [];
   const multiple = !!session && session.blocks.length > 1 && !loc.event && !loc.request;
   const [switcher, setSwitcher] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [chatQuery, setChatQuery] = useState('');
+  const [hitCursor, setHitCursor] = useState(0);
+  const toggleChatSearch = useCallback(() => {
+    setSearchOpen((open) => {
+      if (open) {
+        setChatQuery('');
+        setHitCursor(0);
+        Keyboard.dismiss();
+      }
+      return !open;
+    });
+  }, []);
+  useEffect(() => {
+    setSearchOpen(false);
+    setChatQuery('');
+    setHitCursor(0);
+  }, [pane.id]);
   const [addingPane, setAddingPane] = useState(false);
   function selectPane(p: Pane) {
     setSwitcher(false);
@@ -650,6 +669,12 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     viewport,
   ]);
   const displayed = chat?.turns ?? [];
+  const showChatSearch = searchOpen && mode === '会话' && !loc.event && !loc.request;
+  const chatHits = useMemo(
+    () => (showChatSearch ? findChatHits(chat?.turns ?? [], chatQuery, localizeError) : []),
+    [showChatSearch, chat?.turns, chatQuery],
+  );
+  const chatHit = chatHits[clampHit(hitCursor, chatHits.length)];
   const streaming = writeReady('chat') && chat?.preview?.text.trim() ? chat.preview : undefined;
   async function older() {
     if (!c || !writeReady('chat') || end || loadingOlder.current) return;
@@ -1124,6 +1149,16 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           />
         )}
       </Pressable>
+      {canSwitch && mode === '会话' && !loc.event && !loc.request && (
+        <IconButton
+          id="chat.search"
+          icon={searchOpen ? 'xmark' : 'magnifyingglass'}
+          size={28}
+          primary={searchOpen}
+          label={translateText(searchOpen ? 'closeSearch' : 'searchChat')}
+          onPress={toggleChatSearch}
+        />
+      )}
       {!loc.event && !loc.request && unlinked && (!autoEligible || associationDone) && (
         <AgentLink loc={loc} pane={pane} nav={nav} />
       )}
@@ -1189,6 +1224,59 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               const p = sameTab.find((v) => v.id === block);
               if (p) selectPane(p);
             }}
+          />
+        </View>
+      )}
+      {showChatSearch && (
+        <View style={styles.searchBar}>
+          <View style={s.grow}>
+            <Field
+              testID="chat.search.field"
+              icon="magnifyingglass"
+              autoFocus
+              returnKeyType="search"
+              placeholder={translateText('searchChat')}
+              value={chatQuery}
+              onChangeText={(text) => {
+                setChatQuery(text);
+                setHitCursor(0);
+              }}
+              onClear={
+                chatQuery
+                  ? () => {
+                      setChatQuery('');
+                      setHitCursor(0);
+                    }
+                  : undefined
+              }
+              onSubmitEditing={() => chatHits.length > 0 && setHitCursor((index) => index + 1)}
+            />
+          </View>
+          <Text testID="chat.search.count" style={[styles.searchCount, {color: palette.secondary}]}>
+            {chatQuery.trim()
+              ? chatHits.length
+                ? translateText('chatMatchPosition', {
+                    current: clampHit(hitCursor, chatHits.length) + 1,
+                    total: chatHits.length,
+                  })
+                : translateText('noChatMatches')
+              : ''}
+          </Text>
+          <IconButton
+            id="chat.search.prev"
+            icon="chevron.up"
+            size={32}
+            label={translateText('previousMatch')}
+            disabled={!chatHits.length}
+            onPress={() => setHitCursor((index) => index - 1)}
+          />
+          <IconButton
+            id="chat.search.next"
+            icon="chevron.down"
+            size={32}
+            label={translateText('nextMatch')}
+            disabled={!chatHits.length}
+            onPress={() => setHitCursor((index) => index + 1)}
           />
         </View>
       )}
@@ -1303,6 +1391,10 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                       : localMessages.at(-1)?.id || ''
                   }
                   enteringReply={enteringReply}
+                  focusTurn={chatHit?.turn}
+                  focusKey={chatHit ? chatHit.anchor + ':' + chatHit.start : ''}
+                  query={showChatSearch ? chatQuery : ''}
+                  activeAnchor={chatHit?.anchor}
                   pending={{
                     messages: localMessages,
                     render: (message, position) => (
@@ -1602,6 +1694,19 @@ const styles = StyleSheet.create({
   dot: {width: 6, height: 6, borderRadius: 3},
   status: {flex: 1, fontSize: 12, lineHeight: 17},
   hint: {fontSize: 12, paddingHorizontal: 16, paddingVertical: 4},
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+  },
+  searchCount: {
+    minWidth: 52,
+    textAlign: 'center',
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
   request: {gap: 8, padding: 12},
   composer: {
     borderRadius: 22,

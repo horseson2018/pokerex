@@ -570,6 +570,7 @@ export function Row({
   action,
   long,
   id,
+  disabled,
   warn = false,
   grouped,
   icon,
@@ -587,6 +588,7 @@ export function Row({
   action: () => void;
   long?: (event: GestureResponderEvent) => void;
   id?: string;
+  disabled?: boolean;
   warn?: boolean;
   grouped?: boolean;
   icon?: string | React.ReactElement;
@@ -602,7 +604,9 @@ export function Row({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={expanded === undefined ? undefined : {expanded}}
+      accessibilityState={
+        disabled === undefined && expanded === undefined ? undefined : {disabled, expanded}
+      }
       accessibilityValue={accessibilityValue ? {text: accessibilityValue} : undefined}
       accessibilityLabel={[
         title,
@@ -616,6 +620,7 @@ export function Row({
         .filter(Boolean)
         .join(t('separatorSpoken'))}
       testID={id}
+      disabled={disabled}
       onPress={action}
       onLongPress={long}
       style={({pressed}) => [
@@ -628,6 +633,7 @@ export function Row({
             ? palette.warnBg
             : palette.card,
           transform: pressed && long ? [{scale: 0.988}] : undefined,
+          opacity: disabled ? 0.5 : undefined,
         },
       ]}
     >

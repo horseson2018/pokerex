@@ -84,6 +84,12 @@ static void (^completion(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock r
   [_core saveToPhotos:filePath reply:completion(resolve,reject,YES)];
 }
 - (void)copy:(NSString *)text { [_core copyText:text]; }
+- (void)biometry:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+  [_core biometry:completion(resolve,reject,NO)];
+}
+- (void)authenticate:(NSString *)reason resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+  [_core authenticate:reason reply:completion(resolve,reject,NO)];
+}
 - (NSString *)uuid { return [NSUUID UUID].UUIDString; }
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(const facebook::react::ObjCTurboModule::InitParams &)params {
   return std::make_shared<facebook::react::NativeFerrySpecJSI>(params);

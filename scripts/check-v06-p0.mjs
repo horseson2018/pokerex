@@ -3,6 +3,12 @@ import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {sendBoundary, reconcileMessages, waitingForReply} from '../src/outbox.ts';
 import {panesByTab, latestPane, relativeTime} from '../src/pulse.ts';
+import {syncLanguage} from '../src/i18n.ts';
+
+// Expectations below are written in Chinese. Pin the locale so the suite does not depend on the
+// developer machine's ICU default (an English macOS reports `en-US` through Intl).
+const pinnedLocale = 'zh_CN.UTF-8';
+syncLanguage('zh');
 
 const user = (id, text) => ({id, type: 'userMessage', text});
 const turn = (id, ...items) => ({id, items});
@@ -143,7 +149,8 @@ test('React Native interaction, i18n, bubbles, and navigation regressions', () =
       'scripts/media-display.test.js',
       'scripts/pane-dock.test.js',
       'scripts/terminal-controls.test.js',
+      'scripts/power-tools.test.js',
     ],
-    {stdio: 'inherit'},
+    {stdio: 'inherit', env: {...process.env, LANG: pinnedLocale, LC_ALL: pinnedLocale}},
   );
 });

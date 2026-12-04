@@ -27,9 +27,8 @@ export function stepFontScale(scale: number, delta: -1 | 1): number {
   return FONT_SCALES[nextIndex];
 }
 
-export function pushLineHistory(entries: readonly string[], submitted: string): string[] {
-  if (!submitted.trim()) return [...entries];
-  if (entries[entries.length - 1] === submitted) return [...entries];
+export function pushLineHistory(entries: readonly string[], submitted: string): readonly string[] {
+  if (!submitted.trim() || entries[entries.length - 1] === submitted) return entries;
   return [...entries, submitted].slice(-MAX_LINE_HISTORY);
 }
 
@@ -61,6 +60,29 @@ const keys = [
   ['→', 'right'],
   ['↵', 'enter'],
 ] as const;
+
+/**
+ * Second key row. The companion only accepts `enter|escape|tab|backspace|arrows|ctrl+[a-z]`
+ * (see pokerex-cli host/rex.mjs), so every entry here must stay inside that allowlist.
+ */
+export const EXTRA_KEYS = [
+  {label: '⌫', key: 'backspace', combo: 'Backspace'},
+  {label: '^D', key: 'ctrl+d', combo: 'Ctrl+D'},
+  {label: '^Z', key: 'ctrl+z', combo: 'Ctrl+Z'},
+  {label: '^L', key: 'ctrl+l', combo: 'Ctrl+L'},
+  {label: '^R', key: 'ctrl+r', combo: 'Ctrl+R'},
+  {label: '^A', key: 'ctrl+a', combo: 'Ctrl+A'},
+  {label: '^E', key: 'ctrl+e', combo: 'Ctrl+E'},
+  {label: '^U', key: 'ctrl+u', combo: 'Ctrl+U'},
+  {label: '^W', key: 'ctrl+w', combo: 'Ctrl+W'},
+] as const;
+
+const allowedKey = /^(enter|escape|tab|backspace|up|down|left|right|ctrl\+[a-z])$/;
+
+/** Mirrors the companion's named-key allowlist so the UI never offers a key it rejects. */
+export function isAllowedKey(key: string): boolean {
+  return allowedKey.test(key);
+}
 
 function Keycap({
   label,
@@ -128,6 +150,7 @@ export function TerminalControls({
   onChangeFontScale,
   history = [],
   onRecordHistory,
+  openSnippets,
 }: {
   inputRef: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
   agent: boolean;
@@ -148,6 +171,7 @@ export function TerminalControls({
   onChangeFontScale?: (next: number) => void;
   history?: readonly string[];
   onRecordHistory?: (entry: string) => void;
+  openSnippets?: () => void;
 }) {
   useI18n();
   const {palette} = useTheme();
@@ -155,10 +179,12 @@ export function TerminalControls({
     [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [picking, setPicking] = useState(false);
-  const [historyCursor, setHistoryCursor] = useState(history.length);
+  const [moreKeys, setMoreKeys] = useState(false);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [savedDraft, setSavedDraft] = useState('');
+  const historyCursor = historyIndex ?? history.length;
   useEffect(() => {
-    setHistoryCursor(history.length);
+    setHistoryIndex(null);
   }, [history.length]);
   const lock = useRef(false);
   const canSend = (!!text || attachments.length > 0) && ready && !sending && !picking;
@@ -173,7 +199,7 @@ export function TerminalControls({
     const stepped = navigateLineHistory(history, historyCursor, text, savedDraft, direction);
     if (!stepped) return;
     haptic('selection');
-    setHistoryCursor(stepped.cursor);
+    setHistoryIndex(stepped.cursor === history.length ? null : stepped.cursor);
     setSavedDraft(stepped.savedDraft);
     setText(stepped.text);
   }
@@ -212,6 +238,7 @@ export function TerminalControls({
       );
       if (submitted.trim()) onRecordHistory?.(submitted);
       setText('');
+      setHistoryIndex(null);
       setSavedDraft('');
       setAttachments([]);
       haptic('light');
@@ -256,6 +283,22 @@ export function TerminalControls({
           })}
         </View>
         <View style={styles.rightControls}>
+          {openSnippets && (
+            <Pressable
+              testID="tty.snippets"
+              accessibilityRole="button"
+              accessibilityLabel={t('snippets')}
+              disabled={sending || picking}
+              hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
+              onPress={() => {
+                haptic('selection');
+                openSnippets();
+              }}
+              style={({pressed}) => [styles.snippetPill, pressed && {opacity: 0.65}]}
+            >
+              <SymbolIcon name="text.append" size={14} color={palette.terminalInk} />
+            </Pressable>
+          )}
           {onChangeFontScale && (
             <View style={styles.scaleGroup}>
               <Pressable
@@ -405,7 +448,7 @@ export function TerminalControls({
             editable={!sending}
             onChangeText={(next) => {
               setText(next);
-              setHistoryCursor(history.length);
+              setHistoryIndex(null);
               setSavedDraft(next);
             }}
             accessibilityLabel={t('terminalLineInput')}
@@ -472,32 +515,62 @@ export function TerminalControls({
           </Pressable>
         </View>
       ) : (
-        <View style={styles.keys}>
-          {keys.map(([label, key]) => (
+        <View style={styles.keyRows}>
+          <View style={styles.keys}>
+            {keys.map(([label, key]) => (
+              <Keycap
+                key={key}
+                label={label}
+                id={'key.' + key}
+                disabled={!ready}
+                onPress={() => sendKey(key)}
+              />
+            ))}
             <Keycap
-              key={key}
-              label={label}
-              id={'key.' + key}
+              id="key.ctrl+c"
+              label="^C"
+              accessibilityLabel={t('sendCtrlC')}
               disabled={!ready}
-              onPress={() => sendKey(key)}
+              onPress={() => sendKey('ctrl+c')}
             />
-          ))}
-          <Keycap
-            id="key.ctrl+c"
-            label="^C"
-            accessibilityLabel={t('sendCtrlC')}
-            disabled={!ready}
-            onPress={() => sendKey('ctrl+c')}
-          />
-          <Keycap label="Ctrl" selected={ctrl} disabled={!ready} onPress={toggleCtrl} />
-          <Keycap
-            id="tty.keyboard"
-            label={t('keyboard')}
-            icon="keyboard"
-            selected={keyboard}
-            disabled={!ready}
-            onPress={toggleKeyboard}
-          />
+            <Keycap
+              id="key.ctrl"
+              label="Ctrl"
+              selected={ctrl}
+              disabled={!ready}
+              onPress={toggleCtrl}
+            />
+            <Keycap
+              id="tty.moreKeys"
+              label={t('moreKeys')}
+              icon="ellipsis"
+              selected={moreKeys}
+              disabled={!ready}
+              onPress={() => setMoreKeys((open) => !open)}
+            />
+            <Keycap
+              id="tty.keyboard"
+              label={t('keyboard')}
+              icon="keyboard"
+              selected={keyboard}
+              disabled={!ready}
+              onPress={toggleKeyboard}
+            />
+          </View>
+          {moreKeys && (
+            <View testID="tty.extraKeys" style={styles.keys}>
+              {EXTRA_KEYS.map(({label, key, combo}) => (
+                <Keycap
+                  key={key}
+                  label={label}
+                  id={'key.' + key}
+                  accessibilityLabel={t('sendKeyCombo', {combo})}
+                  disabled={!ready}
+                  onPress={() => sendKey(key)}
+                />
+              ))}
+            </View>
+          )}
         </View>
       )}
     </View>
@@ -569,7 +642,17 @@ const styles = StyleSheet.create({
   },
   selectedTab: {backgroundColor: '#343636'},
   tabText: {fontSize: 12, fontWeight: '600'},
+  keyRows: {gap: 4},
   keys: {flexDirection: 'row', flexWrap: 'wrap', gap: 4},
+  snippetPill: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 28,
+    minWidth: 32,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    backgroundColor: '#1E2020',
+  },
   key: {
     flexGrow: 1,
     minWidth: 28,

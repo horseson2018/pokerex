@@ -53,7 +53,7 @@ export type Echo = {at: number; turn: string; item: string};
 export function waitingForReply(echo: Echo | undefined, turns: Turn[]) {
   if (!echo) return false;
   const turn = turns.find((t) => t.id === echo.turn);
-  if (!turn || /^(completed|failed|interrupted|cancelled)$/i.test(turn.status || '')) return false;
+  if (!turn || /^(completed|failed|interrupted|cancell?ed)$/i.test(turn.status || '')) return false;
   return !turn.items
     .slice(turn.items.findIndex((i) => i.id === echo.item) + 1)
     .some((i) => i.type === 'agentMessage' || i.type === '历史索引 · Agent');

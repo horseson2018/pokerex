@@ -157,6 +157,9 @@ test('open details, filter by window identity, replace within/across tabs and ho
       'detail.panes',
       'detail.workbench',
       'detail.addPane',
+      'detail.snippets',
+      'detail.zoom',
+      'detail.focusMac',
     ]);
     expect(texts(screen)).toContain(`Codex · ${t('reconnectingPausedBadge')}`);
     await selectMenuItem(screen, 'detail.panes');
@@ -180,6 +183,9 @@ test('open details, filter by window identity, replace within/across tabs and ho
       'chat.search',
       'detail.workbench',
       'detail.addPane',
+      'detail.snippets',
+      'detail.zoom',
+      'detail.focusMac',
     ]);
     expect(byID(screen, 'contextMenu.item.detail.panes')).toBeUndefined();
     expect(byID(screen, 'contextMenu.item.detail.addPane').props.disabled).toBe(true);
@@ -277,6 +283,9 @@ test('an unlinked terminal keeps its link action and exposes sync errors from th
     expect((await detailMenu(screen)).map((item) => item.id)).toEqual([
       'detail.workbench',
       'detail.addPane',
+      'detail.snippets',
+      'detail.zoom',
+      'detail.focusMac',
       'detail.status',
     ]);
     await selectMenuItem(screen, 'detail.status');
@@ -375,6 +384,9 @@ test('terminal auto mode claims the first layout and releases across view switch
     expect((await detailMenu(screen)).map((item) => item.id)).toEqual([
       'detail.workbench',
       'detail.addPane',
+      'detail.snippets',
+      'detail.zoom',
+      'detail.focusMac',
     ]);
     await act(async () => contextMenu.close());
     expect(texts(screen)).toContain('自动 · 随屏');

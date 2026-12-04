@@ -1,3 +1,4 @@
+import LocalAuthentication
 import Photos
 import PhotosUI
 import UIKit
@@ -395,6 +396,50 @@ typealias PFCallback = (String?, String?) -> Void
   }
   @objc func copyText(_ text: String) {
     DispatchQueue.main.async { UIPasteboard.general.string = text }
+  }
+  /// Reports the strongest device-owner authentication available, without prompting.
+  @objc func biometry(_ reply: @escaping PFCallback) {
+    DispatchQueue.main.async {
+      let context = LAContext()
+      var error: NSError?
+      if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
+        switch context.biometryType {
+        case .faceID: reply("faceID", nil)
+        case .touchID: reply("touchID", nil)
+        case .opticID: reply("opticID", nil)
+        case .none: reply("passcode", nil)
+        @unknown default: reply("passcode", nil)
+        }
+        return
+      }
+      let fallback = LAContext()
+      reply(fallback.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) ? "passcode" : "none", nil)
+    }
+  }
+  /// Prompts for Face ID / Touch ID / Optic ID with the device passcode as fallback. The reply is
+  /// always a status word so JavaScript never has to parse localized system error text.
+  @objc func authenticate(_ reason: String, reply: @escaping PFCallback) {
+    DispatchQueue.main.async {
+      let context = LAContext()
+      var error: NSError?
+      guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+        reply(PFCore.authStatus(error), nil)
+        return
+      }
+      context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, error in
+        reply(ok ? "success" : PFCore.authStatus(error), nil)
+      }
+    }
+  }
+  private static func authStatus(_ error: Error?) -> String {
+    guard let error = error as? LAError else { return "failed" }
+    switch error.code {
+    case .userCancel, .systemCancel, .appCancel: return "cancel"
+    case .userFallback: return "fallback"
+    case .biometryLockout: return "lockout"
+    case .passcodeNotSet, .biometryNotAvailable, .biometryNotEnrolled: return "unavailable"
+    default: return "failed"
+    }
   }
 }
 

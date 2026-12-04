@@ -718,6 +718,10 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     !!chat?.preview ||
     /^in_?progress$/i.test(chat?.turns.at(-1)?.status || '') ||
     (pty && /^(busy|working|running|thinking|in_?progress)$/i.test(pane.signal || ''));
+  const replyPending =
+    agentBusy ||
+    waitingForReply(echo, displayed) ||
+    localMessages.some((m) => m.status === 'sending' || (m.status === 'sent' && !!pane.thread));
   const canWrite = useCallback(
     () =>
       writable &&
@@ -824,7 +828,10 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             },
             {...receiptOpts, target: t, connection: c, valid},
           );
-        if (alive.current) haptic(kind === 'send' ? 'light' : 'medium');
+        if (alive.current) {
+          if (kind === 'interrupt') setEcho(undefined);
+          haptic(kind === 'send' ? 'light' : 'medium');
+        }
         await phone.refresh(mac);
         return true;
       } catch (e) {
@@ -1437,21 +1444,14 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                       }
                     />
                   )}
-                  {focused &&
-                    mode === '会话' &&
-                    c?.ready &&
-                    (agentBusy ||
-                      waitingForReply(echo, displayed) ||
-                      localMessages.some(
-                        (m) => m.status === 'sending' || (m.status === 'sent' && !!pane.thread),
-                      )) && (
-                      <ThinkingIndicator
-                        since={
-                          localMessages.find((m) => m.status === 'sending' || m.status === 'sent')
-                            ?.at ?? echo?.at
-                        }
-                      />
-                    )}
+                  {focused && mode === '会话' && c?.ready && replyPending && (
+                    <ThinkingIndicator
+                      since={
+                        localMessages.find((m) => m.status === 'sending' || m.status === 'sent')
+                          ?.at ?? echo?.at
+                      }
+                    />
+                  )}
                 </Timeline>
               </MessageActions.Provider>
             )}
@@ -1542,7 +1542,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                           onPress={queueDraft}
                         />
                       )}
-                      {(agentBusy || pty) && (
+                      {replyPending && (
                         <IconButton
                           icon="stop.fill"
                           danger

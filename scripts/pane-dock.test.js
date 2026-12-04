@@ -138,6 +138,7 @@ test('workbench files support hidden toggle, directory filtering, content copy, 
     const search = screen.root
       .findAllByType(TextInput)
       .find((n) => n.props.testID === 'dock.files.search');
+    expect(search.props.placeholder).toBe('筛选当前目录文件');
     await act(async () => search.props.onChangeText('eslint'));
     expect(screen.root.findAllByType(Row).map((r) => r.props.title)).toEqual(['.eslintrc.cjs']);
 
@@ -181,10 +182,75 @@ test('workbench files support hidden toggle, directory filtering, content copy, 
   }
 });
 
+test('workbench file filtering describes the listed scope when the host returns 300 entries', async () => {
+  const mac = 'dock-files-limit';
+  phone.connections.set(mac, {ready: true, lease: 'l', handle: 'h'});
+  const names = Array.from({length: 301}, (_, i) => 'file-' + (i + 1).toString().padStart(3, '0'));
+  const dockRpc = jest.spyOn(phone, 'dockRpc').mockImplementation(async (_mac, kind) => {
+    if (kind === 'dockStatus') return {isGit: false};
+    if (kind === 'dockFiles') {
+      return {
+        entries: names.slice(0, 300).map((name) => ({name, path: name, kind: 'file', size: 0})),
+      };
+    }
+    throw new Error('unexpected ' + kind);
+  });
+
+  let screen;
+  try {
+    syncLanguage('zh');
+    await act(async () => {
+      screen = create(
+        <PaneDock mac={mac} target={target} close={jest.fn()} writable send={async () => true} />,
+      );
+    });
+    await press(byID(screen, 'tab.文件'));
+    const search = () =>
+      screen.root.findAllByType(TextInput).find((n) => n.props.testID === 'dock.files.search');
+    expect(search().props.placeholder).toBe('筛选已列出的条目');
+    expect(visibleText(screen)).toContain('Host 最多返回 300 项，当前目录可能还有其他条目。');
+
+    await act(async () => search().props.onChangeText(names[300]));
+    expect(screen.root.findAllByType(Row)).toHaveLength(0);
+    expect(visibleText(screen)).toContain('已列出的条目中没有匹配项');
+    expect(visibleText(screen)).not.toContain('没有匹配的文件');
+
+    await act(async () => syncLanguage('en'));
+    expect(search().props.placeholder).toBe('Filter listed entries');
+    expect(visibleText(screen)).toContain(
+      'The host returns up to 300 entries. This directory may contain more.',
+    );
+    expect(visibleText(screen)).toContain('No matches in the listed entries');
+    expect(visibleText(screen)).not.toContain('No matching files');
+
+    await act(async () => search().props.onChangeText(' FILE-300 '));
+    expect(screen.root.findAllByType(Row).map((r) => r.props.title)).toEqual(['file-300']);
+    expect(visibleText(screen)).toContain('This directory may contain more.');
+    expect(visibleText(screen)).not.toContain('No matches in the listed entries');
+    expect(dockRpc.mock.calls.filter(([, kind]) => kind === 'dockFiles')).toEqual([
+      [mac, 'dockFiles', {...target, relPath: ''}],
+    ]);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+    phone.connections.delete(mac);
+  }
+});
+
 test('workbench diff copy and PR card localize cleanly in zh and en and open PR links', async () => {
   const mac = 'dock-pr';
   phone.connections.set(mac, {ready: true, lease: 'l', handle: 'h'});
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  const lines = [
+    {kind: 'meta', text: 'diff --git a/src/PaneDock.tsx b/src/PaneDock.tsx'},
+    {kind: 'meta', text: '--- a/src/PaneDock.tsx'},
+    {kind: 'meta', text: '+++ b/src/PaneDock.tsx'},
+    {kind: 'hunk', text: '@@ -1 +1 @@'},
+    {kind: 'del', text: '-export function PaneDock() {}'},
+    {kind: 'meta', text: '\\ No newline at end of file'},
+    {kind: 'add', text: '+export function PaneDock() { return null; }'},
+  ];
+  const truncatedLines = lines.slice(0, -2);
+  let truncated = false;
   jest.spyOn(phone, 'dockRpc').mockImplementation(async (_mac, kind) => {
     if (kind === 'dockStatus') {
       return {
@@ -200,12 +266,7 @@ test('workbench diff copy and PR card localize cleanly in zh and en and open PR 
       };
     }
     if (kind === 'dockDiff') {
-      return {
-        lines: [
-          {kind: 'hunk', text: '@@ -1,2 +1,3 @@'},
-          {kind: 'add', text: '+export function PaneDock() {}'},
-        ],
-      };
+      return {lines: truncated ? truncatedLines : lines, truncated};
     }
     if (kind === 'dockPrStatus') {
       return {
@@ -247,9 +308,25 @@ test('workbench diff copy and PR card localize cleanly in zh and en and open PR 
     });
     expect(screen.root.findAllByProps({testID: 'dock.diff.scroll'}).length).toBeGreaterThan(0);
     await press(byID(screen, 'dock.diff.copy'));
-    expect(Native.copy).toHaveBeenLastCalledWith('@@ -1,2 +1,3 @@\n+export function PaneDock() {}');
+    expect(Native.copy).toHaveBeenLastCalledWith(
+      [...lines.map((line) => line.text), ''].join('\n'),
+    );
     await press(byID(screen, 'dock.diff.mention'));
     expect(mention).toHaveBeenCalledWith('src/PaneDock.tsx');
+
+    truncated = true;
+    await press(
+      screen.root.findAll(
+        (n) =>
+          n.props.accessibilityLabel === '返回改动列表' && typeof n.props.onPress === 'function',
+      )[0],
+    );
+    await act(async () => screen.root.findByType(Row).props.action());
+    expect(visibleText(screen)).toContain('差异已截断');
+    await press(byID(screen, 'dock.diff.copy'));
+    expect(Native.copy).toHaveBeenLastCalledWith(
+      truncatedLines.map((line) => line.text).join('\n'),
+    );
 
     // Switch to PR tab and verify both zh and en rendering + URL actions
     await press(byID(screen, 'tab.PR'));

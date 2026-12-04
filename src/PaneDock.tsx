@@ -10,6 +10,8 @@ import {Button, err, Field, InsetGroup, Loading, Row, s, Section, Sheet, Tabs} f
 
 const tabs = ['改动', 'Git', '文件', 'PR'] as const;
 const dockLabels = {改动: 'changes', 文件: 'files'} as const;
+// dockFiles caps the response without reporting the total directory size.
+const DOCK_FILES_LIMIT = 300;
 type DockTab = (typeof tabs)[number];
 function dockTabLabel(tab: DockTab) {
   return tab === 'Git' || tab === 'PR' ? tab : t(dockLabels[tab]);
@@ -242,8 +244,11 @@ export function PaneDock({
     hunk: {color: palette.secondary, backgroundColor: palette.fill},
     meta: {color: palette.secondary},
   };
+  const loadedDiff = data?.diff;
+  const fileEntries = data?.files?.entries;
+  const fileLimitReached = (fileEntries?.length ?? 0) >= DOCK_FILES_LIMIT;
   const normalizedFilter = fileFilter.trim().toLowerCase();
-  const visibleEntries = data?.files?.entries.filter(
+  const visibleEntries = fileEntries?.filter(
     (f) => !normalizedFilter || f.name.toLowerCase().includes(normalizedFilter),
   );
   return (
@@ -396,15 +401,17 @@ export function PaneDock({
                   refresh((n) => n + 1);
                 }}
               />
-              {!!data?.diff?.lines.length && (
+              {loadedDiff && loadedDiff.lines.length > 0 && (
                 <Button
                   compact
                   id="dock.diff.copy"
                   icon={copiedKey === 'diff' ? 'checkmark' : 'doc.on.doc'}
                   label={copiedKey === 'diff' ? t('copied') : t('copyDiff')}
-                  onPress={() =>
-                    copyText('diff', data.diff!.lines.map((line) => line.text).join('\n'))
-                  }
+                  onPress={() => {
+                    // The host removes the patch's final LF before splitting it into lines.
+                    const patch = loadedDiff.lines.map((line) => line.text).join('\n');
+                    copyText('diff', loadedDiff.truncated ? patch : patch + '\n');
+                  }}
                 />
               )}
               {!!mention && (
@@ -420,9 +427,9 @@ export function PaneDock({
             <Text selectable style={[s.label, {color: palette.ink}]}>
               {diff.path}
             </Text>
-            {data?.diff && (
+            {loadedDiff && (
               <View style={[styles.preview, {backgroundColor: palette.card}]}>
-                {data.diff.lines.length ? (
+                {loadedDiff.lines.length ? (
                   <ScrollView
                     testID="dock.diff.scroll"
                     horizontal
@@ -432,7 +439,7 @@ export function PaneDock({
                     showsHorizontalScrollIndicator={false}
                   >
                     <Text selectable style={mono}>
-                      {data.diff.lines.map((line, i) => (
+                      {loadedDiff.lines.map((line, i) => (
                         <Text key={i} style={diffStyles[line.kind]}>
                           {line.text + '\n'}
                         </Text>
@@ -444,7 +451,7 @@ export function PaneDock({
                 )}
               </View>
             )}
-            {data?.diff?.truncated && <Text style={muted}>{t('diffTruncated')}</Text>}
+            {loadedDiff?.truncated && <Text style={muted}>{t('diffTruncated')}</Text>}
           </>
         )}
         {tab === '文件' && (
@@ -503,15 +510,18 @@ export function PaneDock({
                 />
               )}
             </View>
-            {!file && ((data?.files?.entries.length ?? 0) > 0 || !!fileFilter) && (
+            {!file && ((fileEntries?.length ?? 0) > 0 || !!fileFilter) && (
               <Field
                 testID="dock.files.search"
                 icon="magnifyingglass"
-                placeholder={t('filterFiles')}
+                placeholder={t(fileLimitReached ? 'filterListedFiles' : 'filterFiles')}
                 value={fileFilter}
                 onChangeText={setFileFilter}
                 onClear={fileFilter ? () => setFileFilter('') : undefined}
               />
+            )}
+            {!file && fileLimitReached && (
+              <Text style={muted}>{t('fileListLimit', {limit: DOCK_FILES_LIMIT})}</Text>
             )}
             {!!visibleEntries?.length && (
               <InsetGroup>
@@ -532,10 +542,14 @@ export function PaneDock({
                 ))}
               </InsetGroup>
             )}
-            {data?.files?.entries.length === 0 ? (
+            {fileEntries?.length === 0 ? (
               <Text style={muted}>{t('emptyDirectory')}</Text>
             ) : (
-              visibleEntries?.length === 0 && <Text style={muted}>{t('noMatchingFiles')}</Text>
+              visibleEntries?.length === 0 && (
+                <Text style={muted}>
+                  {t(fileLimitReached ? 'noMatchingListedFiles' : 'noMatchingFiles')}
+                </Text>
+              )
             )}
             {data?.file && (
               <>

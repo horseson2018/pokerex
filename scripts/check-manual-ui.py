@@ -98,7 +98,7 @@ def validate(root: Path, lab: Path, udid: str):
     tapid("tab.终端")
     node("AXLabel", "终端画面")
     tapid("agent.associate")
-    node("AXLabel", "关联 agy 的历史")
+    node("AXLabel", "关联 Antigravity 的历史")
     node("AXUniqueId", "agent.conversation")
     return {"environment": "Release iPhone 17 Pro simulator, iOS 26.5",
             "nativePairCodeMatched": True, "ordinaryClaudeHistoryVisible": True,

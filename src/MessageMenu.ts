@@ -4,12 +4,13 @@ import type {GestureResponderEvent} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {anchorFromEvent, contextMenu, type ContextMenuItem} from './ContextMenu';
 import {haptic} from './theme';
+import type {DraftQuote} from './quote';
 import type {MediaRef} from './types';
 
 export const MessageActions = createContext<{
   mac?: string;
   macHost: string;
-  quote?: (text: string) => void;
+  quote?: (text: string, author?: DraftQuote['author']) => void;
   terminal?: () => void;
   openImage?: (media: MediaRef) => void;
 }>({macHost: ''});
@@ -42,7 +43,7 @@ export function useMessageMenu(text: string, align: 'left' | 'right' = 'left') {
         label: t('quoteReply'),
         icon: 'arrowshape.turn.up.left',
         disabled: !quote,
-        onPress: quote ? () => quote(text) : undefined,
+        onPress: quote ? () => quote(text, align === 'left' ? 'assistant' : 'user') : undefined,
       },
       ...(code
         ? [
@@ -62,6 +63,6 @@ export function useMessageMenu(text: string, align: 'left' | 'right' = 'left') {
         onPress: terminal,
       },
     ];
-    contextMenu.open({anchor, items});
+    contextMenu.open({anchor, items, dismissBeforeAction: !!quote});
   };
 }

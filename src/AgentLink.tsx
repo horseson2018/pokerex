@@ -6,6 +6,7 @@ import {type Location, type Pane, targetOf} from './types';
 import type {Nav} from './Pages';
 import {useTheme} from './theme';
 import {Button, err, Field, InsetGroup, Loading, Row, s, Sheet} from './ui';
+import {agentLabel} from './AgentLogo';
 
 type Candidate = {id: string; updated?: number};
 
@@ -82,7 +83,7 @@ export function AgentLink({loc, pane, nav}: {loc: Location; pane: Pane; nav: Nav
       <Sheet
         visible={open}
         onClose={() => setOpen(false)}
-        title={t('linkAgentHistory', {agent: pane.agent || 'Agent'})}
+        title={t('linkAgentHistory', {agent: agentLabel(pane.agent) || 'Agent'})}
         subtitle={t('linkHistorySubtitle')}
         height="75%"
       >

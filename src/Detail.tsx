@@ -11,6 +11,7 @@ import {
   Text,
   TextInput,
   View,
+  type GestureResponderEvent,
 } from 'react-native';
 import Native from '../specs/NativeFerry';
 import FerryGrid from '../specs/FerryGridNativeComponent';
@@ -39,8 +40,14 @@ import {
   type WidthMode,
 } from './types';
 import {sendBoundary, waitingForReply, type Echo, type LocalMessage} from './outbox';
+import {
+  formatQuotedMessage,
+  normalizeQuote,
+  parseQuotedMessage,
+  quotePreview,
+  type DraftQuote,
+} from './quote';
 import {clampHit, findChatHits} from './chatSearch';
-import {panesByTab} from './pulse';
 import {PaneChips} from './PaneChips';
 import {LocalBubble, ThinkingIndicator} from './SendFeedback';
 import {haptic, useTheme} from './theme';
@@ -70,9 +77,10 @@ import {ImageTray, uploadAttachments, type AttachmentUpdate} from './ImageTray';
 import {ImageViewer} from './ImageViewer';
 import {confirmDeletePane, openPane, type Nav} from './Pages';
 import {anchorFromEvent, contextMenu, type ContextMenuItem} from './ContextMenu';
+import {agentLabel, antigravityLabel, paneRowIcon} from './AgentLogo';
 import {AgentLink} from './AgentLink';
 import {DetailSwitch} from './DetailSwitch';
-import {useReduceMotion} from './NavStack';
+import {BACK_SWIPE_EDGE, useReduceMotion, type SlideFrom} from './NavStack';
 
 import {PaneDock} from './PaneDock';
 import {useTerminalViewport} from './useTerminalViewport';
@@ -83,6 +91,7 @@ import {defaultCommands, QueuedBar, SlashMenu} from './SlashMenu';
 
 type Mode = '会话' | '终端';
 const transitionEasing = Easing.bezier(0.32, 0.72, 0, 1);
+const modeSwitchSpace = 48;
 type Pages = {turns: Turn[]; cursor: string | null; beforeId?: string; end: boolean};
 type Bound = {
   connection?: Connection;
@@ -99,7 +108,7 @@ export type DetailProps = {
   focused: boolean;
   loc: Location;
   nav: Nav;
-  header: (toggle?: React.ReactNode, opts?: HeaderOptions) => React.ReactNode;
+  header: (opts?: HeaderOptions) => React.ReactNode;
 };
 export function DetailPage({loc, nav, header, focused}: DetailProps) {
   usePhone();
@@ -177,7 +186,7 @@ function NewPaneSheet({
     terminal: translateText('plainTerminal'),
     codex: 'Codex',
     claude: 'Claude Code',
-    agy: 'agy',
+    agy: antigravityLabel,
   };
   async function createPane() {
     if (submitting.current || !ready) return;
@@ -335,11 +344,13 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   const localMessages = phone.outbox(outboxKey);
   const [echo, setEcho] = useState<Echo>();
   const imageKey = key(mac, 'draftPhotos', id);
+  const quoteKey = key(mac, 'quote', id);
+  const pendingQuote = phone.get<DraftQuote | undefined>(quoteKey, undefined);
   const imageIds = phone.get<string[]>(imageKey, []);
   const images = imageIds.map((n) => phone.photo(mac, n)).filter((n): n is PendingImage => !!n);
   const session = phone.session(mac, loc.session);
   const sameTab = session?.blocks.filter((p) => p.window === pane.window) ?? [];
-  const multiple = !!session && session.blocks.length > 1 && !loc.event && !loc.request;
+  const multiple = sameTab.length > 1 && !loc.event && !loc.request;
   const [switcher, setSwitcher] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [chatQuery, setChatQuery] = useState('');
@@ -362,10 +373,38 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   const [addingPane, setAddingPane] = useState(false);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
-  function selectPane(p: Pane) {
+  function selectPane(p: Pane, slideFrom?: SlideFrom) {
     setSwitcher(false);
-    if (p.id !== pane.id) openPane(nav, mac, loc.session, p, undefined, true);
+    if (p.id !== pane.id) openPane(nav, mac, loc.session, p, undefined, true, slideFrom);
   }
+  const swipeStart = useRef<{x: number; y: number; time: number} | null>(null);
+  const paneSwipe = {
+    onTouchStart: ({nativeEvent}: GestureResponderEvent) => {
+      const {pageX, pageY, timestamp, touches} = nativeEvent;
+      swipeStart.current =
+        multiple && focused && touches.length === 1 && pageX > BACK_SWIPE_EDGE
+          ? {x: pageX, y: pageY, time: timestamp}
+          : null;
+    },
+    onTouchCancel: () => {
+      swipeStart.current = null;
+    },
+    onTouchEnd: ({nativeEvent}: GestureResponderEvent) => {
+      const start = swipeStart.current;
+      swipeStart.current = null;
+      if (!start || !multiple || !focused || nativeEvent.touches.length) return;
+      const dx = nativeEvent.pageX - start.x;
+      const dy = nativeEvent.pageY - start.y;
+      if (Math.abs(dx) < 56 || Math.abs(dx) <= 1.6 * Math.abs(dy)) return;
+      if (nativeEvent.timestamp - start.time > 650) return;
+      const index = sameTab.findIndex((p) => p.id === pane.id);
+      const next = sameTab[index + (dx < 0 ? 1 : -1)];
+      if (index >= 0 && next) {
+        haptic('selection');
+        selectPane(next, dx < 0 ? 'right' : 'left');
+      }
+    },
+  };
   const visible = useRef(focused);
   visible.current = focused;
   const readAt = pane.updatedAt ?? 0;
@@ -414,6 +453,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     draft = phone.draft(draftKey);
   const inputEpoch = useRef(0),
     boundRef = useRef(bound);
+  const draftInput = useRef<React.ComponentRef<typeof TextInput>>(null);
   const writeReady = useCallback(
     (side: 'chat' | 'screen') =>
       !!c &&
@@ -837,7 +877,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           // Move this exact draft and its photos before the first network or disk await.
           if (scope === draftKey) {
             phone.edit(draftKey, '');
-            await phone.set(imageKey, undefined);
+            await Promise.all([phone.set(imageKey, undefined), phone.set(quoteKey, undefined)]);
           } else if (scope === queueKey) await phone.set(queueKey, undefined, true);
           await saved;
         }
@@ -923,6 +963,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       outboxKey,
       draftKey,
       imageKey,
+      quoteKey,
     ],
   );
   const chatReady = canWrite() && !busy && !(pty && loc.event);
@@ -968,12 +1009,20 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   );
   function sendDraft(text: string) {
     const hasText = !!text.trim();
-    if (hasText || images.length)
-      return action('send', {text: hasText ? text : '', turn: turn || ''}, draftKey, images);
+    if (hasText || images.length) {
+      const body = hasText ? text : '';
+      const outgoing = pendingQuote ? formatQuotedMessage(pendingQuote.text, body) : body;
+      return action('send', {text: outgoing, turn: turn || ''}, draftKey, images);
+    }
   }
   function restoreMessage(m: LocalMessage) {
+    const parsed = parseQuotedMessage(m.text);
+    if (parsed.quote) phone.set(quoteKey, {text: parsed.quote}).catch((e) => phone.report(e));
     const draftText = phone.draft(draftKey).text;
-    phone.edit(draftKey, [draftText, m.text].filter(Boolean).join('\n\n'));
+    phone.edit(
+      draftKey,
+      [draftText, parsed.quote ? parsed.body : m.text].filter(Boolean).join('\n\n'),
+    );
     phone
       .set(imageKey, [...new Set([...phone.get<string[]>(imageKey, []), ...m.images])])
       .catch((e) => phone.report(e));
@@ -1001,30 +1050,33 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     )
       action('send', {text: queued.text, turn: ''}, queueKey);
   }, [queued, chatReady, agentBusy, approvalPending, loc.request, loc.event, action, queueKey]);
+  const canQueueDraft = agentBusy && !queued && !busy && !!draft.text.trim() && !images.length;
   function queueDraft() {
-    if (queued || !draft.text.trim() || !agentBusy) return;
+    if (!canQueueDraft || gate.current || phone.get<QueuedDraft | undefined>(queueKey, undefined))
+      return;
+    const text = pendingQuote ? formatQuotedMessage(pendingQuote.text, draft.text) : draft.text;
     phone
-      .set(queueKey, {...draft, automatic: true}, true)
-      .then(() => {
+      .set(queueKey, {...draft, text, automatic: true}, true)
+      .then(async () => {
         if (phone.draft(draftKey).revision === draft.revision) phone.edit(draftKey, '');
+        if (pendingQuote && phone.get(quoteKey, undefined) === pendingQuote)
+          await phone.set(quoteKey, undefined);
       })
       .catch((e) => phone.report(e));
   }
   const quote = useCallback(
-    (text: string) => {
-      const currentDraft = phone.draft(draftKey).text;
-      phone.edit(
-        draftKey,
-        (currentDraft ? currentDraft + '\n\n' : '') +
-          text
-            .split('\n')
-            .map((v) => '> ' + v)
-            .join('\n') +
-          '\n',
-      );
+    (text: string, author?: DraftQuote['author']) => {
+      const body = author === 'user' ? parseQuotedMessage(text).body : text;
+      const normalized = normalizeQuote(body || text);
+      if (!normalized) return;
+      phone.set(quoteKey, {text: normalized, author}).catch((e) => phone.report(e));
+      draftInput.current?.focus();
     },
-    [draftKey],
+    [quoteKey],
   );
+  const clearQuote = useCallback(() => {
+    phone.set(quoteKey, undefined).catch((e) => phone.report(e));
+  }, [quoteKey]);
   useEffect(() => {
     if (!c?.ready || !screenImages.length) return;
     for (const img of screenImages) {
@@ -1177,35 +1229,6 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     }
   }
   const zoomed = phone.zoomed(mac, t);
-  function openMoreMenu(event?: Parameters<typeof anchorFromEvent>[0]) {
-    const items: ContextMenuItem[] = [
-      {
-        id: 'detail.more.snippets',
-        label: translateText('snippets'),
-        icon: 'text.append',
-        onPress: () => setSnippetsOpen(true),
-      },
-      {
-        id: 'detail.more.zoom',
-        label: translateText(zoomed ? 'unzoomPane' : 'zoomPane'),
-        icon: zoomed ? 'arrow.down.right.and.arrow.up.left' : 'arrow.up.left.and.arrow.down.right',
-        disabled: !c?.ready || layoutBusy,
-        onPress: () => layoutAction(() => phone.zoomPane(mac, t, !zoomed, c)),
-      },
-      {
-        id: 'detail.more.focusMac',
-        label: translateText('showOnMac'),
-        icon: 'desktopcomputer',
-        disabled: !c?.ready || layoutBusy,
-        onPress: () => layoutAction(() => phone.focusOnMac(mac, t, c)),
-      },
-    ];
-    contextMenu.open({
-      title: pane.name,
-      anchor: anchorFromEvent(event, 'right'),
-      items,
-    });
-  }
   const snippetsEnabled =
     mode === '终端' ? screenReady : chatReady && writable && !loc.request && !loc.event;
   const problem = localizeError(error || syncError);
@@ -1220,7 +1243,10 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     : pane.mode === 'history' && !pty
     ? translateText('readOnly')
     : translateText('online');
-  const statusLine = [pane.name, pane.agent, status, problem].filter(Boolean).join(' · ');
+  const statusDetail = [agentLabel(pane.agent), status, problem].filter(Boolean).join(' · ');
+  const viewInset = canSwitch ? modeSwitchSpace : 0;
+  const showAgentLink =
+    !loc.event && !loc.request && unlinked && (!autoEligible || associationDone);
   const actions = bound.actions ?? pane.actions;
   const sendEnabled = chatReady && (pty || actions?.[agentBusy ? 'steer' : 'send'] !== false);
   const scoped = loc.request ? chat?.requests.filter((r) => r.id === loc.request) : chat?.requests;
@@ -1233,114 +1259,95 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       terminal={() => switchMode('终端')}
     />
   ));
-  const paneStatus = (
-    <View style={[styles.statusBar, !canSwitch && styles.headerStatus]}>
-      <Pressable
-        disabled={!multiple && !problem}
-        accessibilityRole="button"
-        testID="pane.switcher"
-        accessibilityLabel={
-          multiple ? translateText('switchNamedPane', {name: statusLine}) : statusLine
-        }
-        onPress={() => {
-          if (multiple) {
-            haptic('selection');
-            setSwitcher(true);
-          } else if (problem)
-            Alert.alert(translateText('paneStatus'), problem, [{text: translateText('ok')}]);
-        }}
-        style={styles.statusTarget}
-      >
-        <View
-          style={[
-            styles.dot,
-            {
-              backgroundColor: !c?.ready
-                ? palette.muted
-                : problem || approvalPending
-                ? palette.warn
-                : palette.live,
-            },
-          ]}
-        />
-        <Text
-          numberOfLines={1}
-          accessibilityLiveRegion="polite"
-          style={[styles.status, {color: darkSurface ? palette.terminalInk : palette.secondary}]}
-        >
-          {statusLine}
-        </Text>
-        {multiple && (
-          <SymbolIcon
-            name="chevron.down"
-            size={11}
-            color={darkSurface ? palette.terminalInk : palette.secondary}
-          />
-        )}
-      </Pressable>
-      {!loc.event && !loc.request && unlinked && (!autoEligible || associationDone) && (
-        <AgentLink loc={loc} pane={pane} nav={nav} />
-      )}
-    </View>
-  );
+  function openActions(event: GestureResponderEvent) {
+    const items: ContextMenuItem[] = [];
+    if (canSwitch && mode === '会话') {
+      items.push({
+        id: 'chat.search',
+        icon: searchOpen ? 'xmark' : 'magnifyingglass',
+        label: translateText(searchOpen ? 'closeSearch' : 'searchChat'),
+        onPress: toggleChatSearch,
+      });
+    }
+    if (multiple) {
+      items.push({
+        id: 'detail.panes',
+        icon: 'square.grid.2x2',
+        label: translateText('switchPane'),
+        onPress: () => setSwitcher(true),
+      });
+    }
+    items.push(
+      {
+        id: 'detail.workbench',
+        icon: 'folder',
+        label: translateText('workbench'),
+        onPress: () => setDockOpen(true),
+      },
+      {
+        id: 'detail.addPane',
+        icon: 'plus',
+        label: translateText('newPanel'),
+        disabled: !c?.ready,
+        onPress: () => setAddingPane(true),
+      },
+    );
+    items.push(
+      {
+        id: 'detail.snippets',
+        icon: 'text.append',
+        label: translateText('snippets'),
+        onPress: () => setSnippetsOpen(true),
+      },
+      {
+        id: 'detail.zoom',
+        icon: zoomed ? 'arrow.down.right.and.arrow.up.left' : 'arrow.up.left.and.arrow.down.right',
+        label: translateText(zoomed ? 'unzoomPane' : 'zoomPane'),
+        disabled: !c?.ready || layoutBusy,
+        onPress: () => layoutAction(() => phone.zoomPane(mac, t, !zoomed, c)),
+      },
+      {
+        id: 'detail.focusMac',
+        icon: 'desktopcomputer',
+        label: translateText('showOnMac'),
+        disabled: !c?.ready || layoutBusy,
+        onPress: () => layoutAction(() => phone.focusOnMac(mac, t, c)),
+      },
+    );
+    if (problem) {
+      items.push({
+        id: 'detail.status',
+        icon: 'exclamationmark.triangle',
+        label: translateText('paneStatus'),
+        onPress: () =>
+          Alert.alert(translateText('paneStatus'), problem, [{text: translateText('ok')}]),
+      });
+    }
+    contextMenu.open({
+      subtitle: statusDetail || undefined,
+      anchor: anchorFromEvent(event, 'right'),
+      dismissBeforeAction: true,
+      items,
+    });
+  }
   return (
     <View style={[s.grow, {backgroundColor: darkSurface ? palette.terminalBg : palette.canvas}]}>
-      {header(
-        canSwitch ? (
-          <DetailSwitch
-            chat={mode === '会话'}
-            darkSurface={darkSurface}
-            toggle={() => switchMode(current.current === '会话' ? '终端' : '会话')}
-          />
-        ) : (
-          paneStatus
-        ),
-        {
-          darkSurface,
-          right:
-            !loc.event && !loc.request ? (
-              <>
-                {canSwitch && mode === '会话' && (
-                  <IconButton
-                    id="chat.search"
-                    icon={searchOpen ? 'xmark' : 'magnifyingglass'}
-                    size={34}
-                    primary={searchOpen}
-                    darkSurface={darkSurface}
-                    label={translateText(searchOpen ? 'closeSearch' : 'searchChat')}
-                    onPress={toggleChatSearch}
-                  />
-                )}
-                <IconButton
-                  icon="folder"
-                  size={34}
-                  label={translateText('workbench')}
-                  darkSurface={darkSurface}
-                  onPress={() => setDockOpen(true)}
-                />
-                <IconButton
-                  id="detail.addPane"
-                  icon="plus"
-                  size={34}
-                  label={translateText('newPanel')}
-                  disabled={!c?.ready}
-                  darkSurface={darkSurface}
-                  onPress={() => setAddingPane(true)}
-                />
-                <IconButton
-                  id="detail.more"
-                  icon="ellipsis"
-                  size={34}
-                  label={translateText('moreActions')}
-                  darkSurface={darkSurface}
-                  onPress={() => openMoreMenu()}
-                />
-              </>
-            ) : undefined,
-        },
-      )}
-      {canSwitch && paneStatus}
-      {!loc.event && !loc.request && (
+      {header({
+        darkSurface,
+        right:
+          !loc.event && !loc.request ? (
+            <IconButton
+              id="detail.menu"
+              icon="ellipsis"
+              size={36}
+              label={translateText('moreActions')}
+              darkSurface={darkSurface}
+              primary={showChatSearch}
+              onPress={openActions}
+            />
+          ) : undefined,
+      })}
+      {multiple && (
         <View style={{paddingHorizontal: 14, paddingBottom: 3}}>
           <PaneChips
             mac={mac}
@@ -1474,55 +1481,74 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           }}
         />
       )}
-      {switcher && session && (
+      {switcher && session && multiple && (
         <Sheet
           title={session.name}
           subtitle={translateText('switchPane')}
           onClose={() => setSwitcher(false)}
         >
           <ScrollView contentContainerStyle={s.body}>
-            {panesByTab(session.blocks).map(([window, group]) => (
-              <View key={window} style={{gap: 6}}>
-                <Section>{group[0].tab || translateText('tab')}</Section>
-                <InsetGroup>
-                  {group.map((p) => (
-                    <Row
-                      key={p.id}
-                      grouped
-                      title={p.name}
-                      icon={p.id === pane.id ? 'checkmark' : 'macwindow'}
-                      unread={phone.unread(mac, session.id, p)}
-                      action={() => {
-                        haptic('selection');
-                        selectPane(p);
-                      }}
-                      long={(event) =>
-                        confirmDeletePane(
-                          mac,
-                          session.id,
-                          p,
-                          () => {
-                            if (!alive.current || p.id !== pane.id) return;
-                            setSwitcher(false);
-                            const updated = phone.session(mac, session.id)?.blocks ?? [];
-                            const sibling = updated.find(
-                              (v) => v.window === pane.window && v.id !== p.id,
-                            );
-                            if (sibling) selectPane(sibling);
-                            else nav({page: 'panes', mac, session: session.id}, true);
-                          },
-                          anchorFromEvent(event),
-                        )
-                      }
-                    />
-                  ))}
-                </InsetGroup>
-              </View>
-            ))}
+            <View style={{gap: 6}}>
+              <Section>{pane.tab || translateText('tab')}</Section>
+              <InsetGroup>
+                {sameTab.map((p) => (
+                  <Row
+                    key={p.id}
+                    grouped
+                    title={p.name}
+                    accessibilityValue={agentLabel(p.agent)}
+                    icon={paneRowIcon(p.agent)}
+                    trailing={
+                      p.id === pane.id ? (
+                        <SymbolIcon name="checkmark" size={13} color={palette.ink} />
+                      ) : undefined
+                    }
+                    unread={phone.unread(mac, session.id, p)}
+                    action={() => {
+                      haptic('selection');
+                      selectPane(p);
+                    }}
+                    long={(event) =>
+                      confirmDeletePane(
+                        mac,
+                        session.id,
+                        p,
+                        () => {
+                          if (!alive.current || p.id !== pane.id) return;
+                          setSwitcher(false);
+                          const updated = phone.session(mac, session.id)?.blocks ?? [];
+                          const sibling = updated.find(
+                            (v) => v.window === pane.window && v.id !== p.id,
+                          );
+                          if (sibling) selectPane(sibling);
+                          else nav({page: 'panes', mac, session: session.id}, true);
+                        },
+                        anchorFromEvent(event),
+                      )
+                    }
+                  />
+                ))}
+              </InsetGroup>
+            </View>
           </ScrollView>
         </Sheet>
       )}
-      <View style={[s.grow, {overflow: 'hidden'}]}>
+      {unlinked && (mode === '会话' || showAgentLink) && (
+        <View style={styles.unlinkedBanner}>
+          <Text
+            testID="chat.unlinked"
+            style={[styles.hint, {color: darkSurface ? palette.terminalInk : palette.secondary}]}
+          >
+            {autoEligible && !associationDone
+              ? translateText('syncingConversation')
+              : pty
+              ? translateText('noHistoryCanSend')
+              : translateText('linkHistoryOrTerminal')}
+          </Text>
+          {showAgentLink && <AgentLink loc={loc} pane={pane} nav={nav} />}
+        </View>
+      )}
+      <View testID="pane.content" style={[s.grow, {overflow: 'hidden'}]} {...paneSwipe}>
         {canSwitch && (
           <Animated.View
             accessibilityElementsHidden={mode !== '会话'}
@@ -1537,18 +1563,10 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                   {scale: transition.interpolate({inputRange: [0, 1], outputRange: [1, 0.985]})},
                 ],
                 backgroundColor: palette.chatCanvas,
+                paddingTop: loc.request ? viewInset : 0,
               },
             ]}
           >
-            {unlinked && (
-              <Text testID="chat.unlinked" style={[styles.hint, {color: palette.secondary}]}>
-                {autoEligible && !associationDone
-                  ? translateText('syncingConversation')
-                  : pty
-                  ? translateText('noHistoryCanSend')
-                  : translateText('linkHistoryOrTerminal')}
-              </Text>
-            )}
             {loc.request && (
               <View style={styles.request}>
                 {approvalCards?.length ? (
@@ -1564,6 +1582,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               <MessageActions.Provider value={messageActions}>
                 <Timeline
                   mac={mac}
+                  topInset={loc.request ? 0 : viewInset}
                   storageKey={readingKey(mac, t, 'chat')}
                   turns={displayed}
                   activity={
@@ -1574,6 +1593,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                   enteringReply={enteringReply}
                   focusTurn={chatHit?.turn}
                   focusKey={chatHit ? chatHit.anchor + ':' + chatHit.start : ''}
+                  searching={showChatSearch}
                   query={showChatSearch ? chatQuery : ''}
                   activeAnchor={chatHit?.anchor}
                   pending={{
@@ -1632,6 +1652,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             )}
             {writable && !loc.request && !loc.event && (
               <View
+                onTouchStart={(event) => event.stopPropagation()}
                 style={{
                   paddingHorizontal: 10,
                   paddingVertical: 8,
@@ -1669,10 +1690,41 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                     },
                   ]}
                 >
+                  {pendingQuote && (
+                    <View
+                      testID="chat.quote.bar"
+                      style={[styles.quoteBar, {backgroundColor: palette.fillSoft}]}
+                    >
+                      <View style={[styles.quoteLine, {backgroundColor: palette.secondary}]} />
+                      <View style={styles.quoteCopy}>
+                        <Text style={[styles.quoteLabel, {color: palette.secondary}]}>
+                          {translateText('quoting')}
+                        </Text>
+                        <Text
+                          numberOfLines={2}
+                          ellipsizeMode="tail"
+                          style={[styles.quotePreview, {color: palette.ink}]}
+                        >
+                          {quotePreview(pendingQuote.text)}
+                        </Text>
+                      </View>
+                      <Pressable
+                        testID="chat.quote.clear"
+                        accessibilityRole="button"
+                        accessibilityLabel={translateText('clearQuote')}
+                        hitSlop={8}
+                        disabled={busy}
+                        onPress={clearQuote}
+                      >
+                        <SymbolIcon name="xmark.circle.fill" size={18} color={palette.muted} />
+                      </Pressable>
+                    </View>
+                  )}
                   {images.length > 0 && (
                     <ImageTray images={images} disabled={busy} onRemove={removeImage} />
                   )}
                   <TextInput
+                    ref={draftInput}
                     testID="chat.draft"
                     accessibilityLabel={translateText('conversationDraft')}
                     placeholderTextColor={palette.muted}
@@ -1709,11 +1761,11 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                       )}
                     </View>
                     <View style={styles.actions}>
-                      {agentBusy && !queued && (
+                      {canQueueDraft && (
                         <Button
                           compact
+                          id="chat.queue"
                           label={translateText('queue')}
-                          disabled={!draft.text.trim() || busy || images.length > 0}
                           onPress={queueDraft}
                         />
                       )}
@@ -1759,11 +1811,17 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                 {scale: transition.interpolate({inputRange: [0, 1], outputRange: [0.985, 1]})},
               ],
               backgroundColor: palette.terminalBg,
+              paddingTop: viewInset,
             },
           ]}
         >
           <FerryGrid
             style={s.grow}
+            onTouchStart={
+              widthMode === 'original' || widthMode === 'fit'
+                ? (event) => event.stopPropagation()
+                : undefined
+            }
             target={id}
             initialX={gridPosition.x}
             initialY={gridPosition.y}
@@ -1840,6 +1898,15 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             openSnippets={!loc.event && !loc.request ? () => setSnippetsOpen(true) : undefined}
           />
         </Animated.View>
+        {canSwitch && (
+          <View style={styles.floatingSwitch} pointerEvents="box-none">
+            <DetailSwitch
+              chat={mode === '会话'}
+              darkSurface={darkSurface}
+              toggle={() => switchMode(current.current === '会话' ? '终端' : '会话')}
+            />
+          </View>
+        )}
       </View>
       {dockOpen && (
         <PaneDock
@@ -1868,23 +1935,15 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   );
 }
 const styles = StyleSheet.create({
-  headerStatus: {flex: 1.6, maxWidth: '45%'},
-  statusBar: {
+  floatingSwitch: {position: 'absolute', top: 6, left: 0, right: 0, alignItems: 'center'},
+  unlinkedBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  statusTarget: {
-    flex: 1,
-    alignSelf: 'stretch',
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 34,
-    gap: 7,
+    gap: 8,
     paddingHorizontal: 16,
+    paddingVertical: 4,
   },
-  dot: {width: 6, height: 6, borderRadius: 3},
-  status: {flex: 1, fontSize: 12, lineHeight: 17},
-  hint: {fontSize: 12, paddingHorizontal: 16, paddingVertical: 4},
+  hint: {flex: 1, fontSize: 12},
   searchBarWrap: {overflow: 'hidden'},
   searchBar: {
     flexDirection: 'row',
@@ -1910,6 +1969,18 @@ const styles = StyleSheet.create({
     shadowOffset: {width: 0, height: 2},
     shadowRadius: 7,
   },
+  quoteBar: {
+    borderRadius: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quoteLine: {width: 3, alignSelf: 'stretch', borderRadius: 2},
+  quoteCopy: {flex: 1, minWidth: 0, gap: 1},
+  quoteLabel: {fontSize: 11, fontWeight: '600'},
+  quotePreview: {fontSize: 13, lineHeight: 18},
   draft: {fontSize: 16, minHeight: 36, maxHeight: 120, paddingHorizontal: 6, paddingVertical: 5},
   actions: {flexDirection: 'row', alignItems: 'center', gap: 5},
   count: {
@@ -1991,7 +2062,6 @@ export function NoticePage({mac, event, nav}: {mac: string; event: string; nav: 
       : undefined;
   return (
     <View style={s.body}>
-      <Text style={[s.section, {color: palette.ink}]}>{translateText('sessionAlert')}</Text>
       <Text style={[s.text, {color: palette.ink}]}>
         {localizeError(error) ||
           (n?.message && localizeMessage(n.message)) ||

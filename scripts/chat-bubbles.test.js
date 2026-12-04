@@ -1,6 +1,6 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
-import {Animated, Image, Linking, StyleSheet, Text} from 'react-native';
+import {Animated, Image, Keyboard, Linking, ScrollView, StyleSheet, Text} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {contextMenu} from '../src/ContextMenu';
 import {ChatBubble, ChatReduceMotion} from '../src/ChatBubble';
@@ -8,6 +8,13 @@ import {replyIdentities, StreamReply, Timeline} from '../src/Conversation';
 import {syncLanguage} from '../src/i18n';
 import {useReduceMotion} from '../src/NavStack';
 import {LocalBubble, ThinkingIndicator} from '../src/SendFeedback';
+import {
+  formatQuotedMessage,
+  MAX_QUOTE_CONTEXT_CHARS,
+  normalizeQuote,
+  parseQuotedMessage,
+  quotePreview,
+} from '../src/quote';
 import {phone} from '../src/store';
 import {SymbolIcon} from '../src/ui';
 import * as theme from '../src/theme';
@@ -38,11 +45,108 @@ const timeline = (props) => (
   />
 );
 
-beforeEach(() => useReduceMotion.mockReturnValue(true));
+beforeEach(() => {
+  useReduceMotion.mockReturnValue(true);
+  syncLanguage('zh');
+});
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
 });
+
+test('quote formatting normalizes context, preserves reply whitespace and supports attached-only replies', () => {
+  const context = ' \r\nfirst\r\n\r\n\r\nsecond\tline \r\n';
+  expect(normalizeQuote(context)).toBe('first\n\nsecond\tline');
+  expect(quotePreview(context)).toBe('first second line');
+  expect(formatQuotedMessage(' \r\n', ' untouched ')).toBe(' untouched ');
+  expect(formatQuotedMessage(context, '   ')).toBe('> first\n>\n> second\tline');
+  expect(parseQuotedMessage(formatQuotedMessage(context, '  reply  '))).toEqual({
+    quote: 'first\n\nsecond\tline',
+    body: '  reply  ',
+  });
+});
+
+test('quote context truncation fits the limit including the ellipsis and keeps valid Unicode', () => {
+  const full = '界'.repeat(MAX_QUOTE_CONTEXT_CHARS);
+  expect(parseQuotedMessage(formatQuotedMessage(full, 'reply')).quote).toBe(full);
+  expect(parseQuotedMessage(formatQuotedMessage(full + ' trailing', 'reply')).quote).toBe(
+    full.slice(0, -1) + '…',
+  );
+  const prefix = full.slice(0, -2);
+  expect(parseQuotedMessage(formatQuotedMessage(prefix + '😀 tail', 'reply')).quote).toBe(
+    prefix + '…',
+  );
+});
+
+test('quote parsing requires a leading block separated from a non-empty reply', () => {
+  expect(parseQuotedMessage('>first\r\n>\r\n> second\r\n\r\nreply')).toEqual({
+    quote: 'first\n\nsecond',
+    body: 'reply',
+  });
+  for (const body of [
+    '> standalone',
+    '> standalone\n\n  ',
+    '> first\nnot quoted\n\nreply',
+    'body\n\n> later',
+  ])
+    expect(parseQuotedMessage(body)).toEqual({body});
+  expect(parseQuotedMessage('not quoted\r\nsecond line')).toEqual({
+    body: 'not quoted\nsecond line',
+  });
+});
+
+test.each([theme.lightPalette, theme.darkPalette])(
+  'the quote and its reply keep the same layout when optimism hands off to the timeline ($dark)',
+  async (palette) => {
+    jest.spyOn(theme, 'useTheme').mockReturnValue({palette, dark: palette.dark});
+    const text = '> Earlier token\n> Second line\n\nReply [图片] tail';
+    const canonical = (query) => timeline({turns: [turn('quoted', {...user('u'), text})], query});
+    const contents = (screen) =>
+      hostWithID(screen, 'chat.bubble.user')[0]
+        .findAllByType(Text)
+        .map(({props}) => ({
+          text: props.children,
+          style: StyleSheet.flatten(props.style),
+          lines: props.numberOfLines,
+        }));
+    let screen;
+    try {
+      await act(async () => {
+        screen = create(
+          <LocalBubble
+            mac="bubble-tests"
+            message={{id: 'local', text, images: [], status: 'sending'}}
+            enabled
+            retry={noop}
+            restore={noop}
+          />,
+        );
+      });
+      const optimistic = contents(screen);
+      expect(optimistic.map(({text: value}) => value)).toEqual([
+        'Earlier token\nSecond line',
+        'Reply ',
+        ['[', '图片', ']'],
+        ' tail',
+      ]);
+      expect(optimistic[0]).toMatchObject({lines: 3, style: {color: palette.chatUserInk}});
+      const [preview] = hostWithID(screen, 'chat.bubble.quote');
+      expect(StyleSheet.flatten(preview.props.style).backgroundColor).toBe(
+        palette.dark ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.14)',
+      );
+
+      await act(async () => screen.update(canonical('')));
+      expect(contents(screen)).toEqual(optimistic);
+      expect(hostWithID(screen, 'chat.bubble.quote')).toHaveLength(1);
+
+      await act(async () => screen.update(canonical('token')));
+      const [quote] = hostWithID(screen, 'chat.bubble.quote');
+      expect(quote.findAllByType(Text).some(({props}) => props.children === 'token')).toBe(true);
+    } finally {
+      if (screen) await act(async () => screen.unmount());
+    }
+  },
+);
 
 test('chat timestamps follow WeChat grouping (5 min / cross-day) and date formatting in zh and en', async () => {
   jest.useFakeTimers();
@@ -545,5 +649,60 @@ test('LocalBubble with images renders thumbnails without image count captions in
   } finally {
     if (screen) await act(async () => screen.unmount());
     syncLanguage('system');
+  }
+});
+
+test('Timeline scrolls to latest when keyboard opens unless chat search is active', async () => {
+  const listeners = new Map();
+  const addSpy = jest.spyOn(Keyboard, 'addListener').mockImplementation((event, handler) => {
+    listeners.set(event, handler);
+    return {
+      remove: () => {
+        if (listeners.get(event) === handler) listeners.delete(event);
+      },
+    };
+  });
+  const scrollToEnd = jest.fn();
+  const raf = global.requestAnimationFrame;
+  global.requestAnimationFrame = (cb) => {
+    cb(0);
+    return 1;
+  };
+  let screen;
+  const props = {
+    mac: 'kb-mac',
+    storageKey: 'kb-scroll-test',
+    focused: true,
+    canLoad: false,
+    activity: '',
+    older: () => {},
+    requests: null,
+    turns: [{id: 't1', items: [{id: 'u1', type: 'userMessage', text: 'hello'}]}],
+  };
+  try {
+    await act(async () => {
+      screen = create(<Timeline {...props} searching={false} />);
+    });
+    const scrollNode = screen.root.findByType(ScrollView);
+    scrollNode.instance.scrollToEnd = scrollToEnd;
+    scrollToEnd.mockClear();
+
+    await act(async () => {
+      listeners.get('keyboardWillShow')?.();
+      listeners.get('keyboardDidShow')?.();
+    });
+    expect(scrollToEnd).toHaveBeenCalledWith({animated: true});
+    expect(scrollToEnd).toHaveBeenCalledTimes(2);
+
+    scrollToEnd.mockClear();
+    await act(async () => {
+      screen.update(<Timeline {...props} searching />);
+    });
+    expect(listeners.has('keyboardWillShow')).toBe(false);
+    expect(listeners.has('keyboardDidShow')).toBe(false);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+    addSpy.mockRestore();
+    global.requestAnimationFrame = raf;
   }
 });

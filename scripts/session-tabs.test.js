@@ -1,5 +1,6 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
+import {Animated} from 'react-native';
 import {contextMenu} from '../src/ContextMenu';
 import {Sessions, Panes} from '../src/Pages';
 import {Row} from '../src/ui';
@@ -37,9 +38,14 @@ const sessions = [
     id: 'a',
     name: 'A',
     blocks: [
-      {...pane('one', 'x', 'proj-z'), updatedAt: Date.now(), preview: 'Latest terminal output'},
-      pane('two', 'y', 'proj-a'),
-      pane('three', 'x', 'proj-z'),
+      {
+        ...pane('one', 'x', 'proj-z'),
+        updatedAt: Date.now(),
+        preview: 'Latest terminal output',
+        agent: 'Codex',
+      },
+      {...pane('two', 'y', 'proj-a'), agent: 'Claude Code'},
+      {...pane('three', 'x', 'proj-z'), agent: 'agy'},
     ],
   },
   {id: 'b', name: 'B', blocks: [pane('four', 'x', 'proj-m')]},
@@ -49,6 +55,17 @@ const sessions = [
 test('a detail opened inline has the expanded sessions screen immediately underneath', async () => {
   const mac = 'navigation';
   const initialize = jest.spyOn(phone, 'initialize').mockResolvedValue();
+  const timing = Animated.timing;
+  let finishSwipe;
+  const animate = jest.spyOn(Animated, 'timing').mockImplementation((value, config) => {
+    if (config.duration !== 285) return timing(value, config);
+    return {
+      start: (done) => {
+        finishSwipe = () => done({finished: true});
+      },
+      stop: jest.fn(),
+    };
+  });
   const wasInitialized = phone.initialized;
   phone.initialized = true;
   let screen;
@@ -67,11 +84,51 @@ test('a detail opened inline has the expanded sessions screen immediately undern
           .at(-1);
         node.props.onPress();
       });
+    const title = () => screen.root.findAllByProps({testID: 'nav.title'}).at(-1).props.children;
     await press('mac.' + mac);
+    expect(title()).toBe(t('sessions'));
     await press('session.tabs.a');
     await press('session.tab.a.x');
     await press('session.pane.a.three');
     expect(stack()).toEqual(['home', 'list', 'detail']);
+    expect(title()).toBe('three');
+    expect(screen.root.findAllByProps({testID: 'pane.switcher'})).toHaveLength(0);
+    const top = () => screen.root.findByType(NavStack).props.stack.at(-1);
+    const block = () => top().route.loc.block;
+    async function swipe(from, to, vertical = 0) {
+      const surface = screen.root
+        .findAllByProps({testID: 'pane.content'})
+        .find((node) => node.props.onTouchStart);
+      await act(async () => {
+        surface.props.onTouchStart({
+          nativeEvent: {pageX: from, pageY: 380, timestamp: 100, touches: [{}]},
+        });
+        surface.props.onTouchEnd({
+          nativeEvent: {pageX: to, pageY: 380 + vertical, timestamp: 280, touches: []},
+        });
+      });
+    }
+    await swipe(320, 74);
+    expect(block()).toBe('three');
+    await swipe(5, 220);
+    expect(block()).toBe('three');
+    await swipe(72, 190, 180);
+    expect(block()).toBe('three');
+    await swipe(72, 290);
+    expect(block()).toBe('one');
+    expect(top().slideFrom).toBe('left');
+    const hasTitle = (name) =>
+      screen.root
+        .findAllByProps({testID: 'nav.title'})
+        .some((node) => node.props.children === name);
+    expect(hasTitle('three')).toBe(true);
+    await act(async () => finishSwipe());
+    expect(hasTitle('three')).toBe(false);
+    await swipe(320, 74);
+    expect(block()).toBe('three');
+    expect(top().slideFrom).toBe('right');
+    expect(stack()).toEqual(['home', 'list', 'detail']);
+    await act(async () => finishSwipe());
     await press('nav.back');
     expect(stack()).toEqual(['home', 'list']);
     await press('session.tab.a.y');
@@ -82,6 +139,7 @@ test('a detail opened inline has the expanded sessions screen immediately undern
     });
     phone.initialized = wasInitialized;
     initialize.mockRestore();
+    animate.mockRestore();
   }
 });
 
@@ -105,11 +163,14 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     const sessionRow = screen.root.findAllByType(Row).find((row) => row.props.id === 'session.a');
     expect(sessionRow.props.preview).toBeUndefined();
     expect(sessionRow.props.time).toBeTruthy();
+    expect(sessionRow.props.icon).toBeUndefined();
+    expect(sessionRow.props.sub).toContain('Antigravity');
     expect(button('session.tabs.empty')).toBeUndefined();
     expect(button('session.tabs.a').props.accessibilityState.expanded).toBe(false);
     expect(button('session.tab.a.x')).toBeUndefined();
     await press('session.tabs.a');
-    expect(button('session.tab.a.x').props.accessibilityLabel).toContain(
+    expect(button('session.tab.a.x').props.accessibilityLabel).toBe('同名标签');
+    expect(button('session.tab.a.x').props.accessibilityValue.text).toBe(
       t('paneCount', {count: 2}),
     );
     expect(button('session.tab.a.y')).toBeDefined();
@@ -127,6 +188,12 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     await press('session.tab.a.x');
     expect(nav).not.toHaveBeenCalled();
     expect(rows()).toEqual(['A', '同名标签', 'one', 'three', '同名标签', 'B', '同名标签', 'Empty']);
+    const icon = (id) =>
+      screen.root.findAllByType(Row).find((row) => row.props.id === id).props.icon;
+    expect(icon('session.pane.a.three').props.agent).toBe('agy');
+    expect(button('session.pane.a.three').props.accessibilityValue.text).toBe('Antigravity');
+    expect(icon('session.tab.a.y').props.agent).toBe('claude');
+    expect(icon('session.tab.b.x')).toBe('terminal');
     expect(button('session.tab.a.x').props.accessibilityState.expanded).toBe(true);
     await press('session.pane.a.three');
     expect(nav.mock.lastCall[0]).toMatchObject({
@@ -144,6 +211,11 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
       screen.update(<Panes {...all} nav={nav} />);
     });
     expect(rows()).toEqual(['one', 'three', 'two']);
+    expect(screen.root.findAllByType(Row).map((row) => row.props.icon.props.agent)).toEqual([
+      'codex',
+      'agy',
+      'claude',
+    ]);
     for (const paneRow of screen.root.findAllByType(Row)) {
       expect(paneRow.props.preview).toBeUndefined();
       expect(paneRow.props.time).toBeUndefined();
@@ -165,7 +237,7 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
       });
     });
     expect(button('session.pane.a.one')).toBeUndefined();
-    expect(button('session.tab.a.x').props.accessibilityLabel).toContain(t('onePane', {count: 1}));
+    expect(button('session.tab.a.x').props.accessibilityValue.text).toBe(t('onePane', {count: 1}));
     await press('session.tab.a.x');
     expect(nav.mock.lastCall[0]).toMatchObject({
       page: 'detail',
@@ -308,8 +380,9 @@ test('list pages omit edit buttons and delete via long-press context menu confir
   phone.connections.set(mac, {ready: true});
   const operation = jest.spyOn(phone, 'operation').mockResolvedValue({ok: true});
   const refresh = jest.spyOn(phone, 'refresh').mockResolvedValue();
+  let deleteFromMenu = true;
   const openMenu = jest.spyOn(contextMenu, 'open').mockImplementation((req) => {
-    req.items.find((item) => item.destructive)?.onPress?.();
+    if (deleteFromMenu) req.items.find((item) => item.destructive)?.onPress?.();
   });
   const nav = jest.fn();
   let screen;
@@ -362,8 +435,36 @@ test('list pages omit edit buttons and delete via long-press context menu confir
       session: 'a',
       window: 'x',
     });
-    expect(openMenu).toHaveBeenCalledTimes(7);
+    expect(openMenu).toHaveBeenCalledTimes(10);
     expect(refresh).toHaveBeenCalledTimes(5);
+
+    deleteFromMenu = false;
+    async function renameFromMenu(title, currentName, newName) {
+      const [menu] = openMenu.mock.lastCall;
+      expect(menu.title).toBe(title);
+      expect(menu.subtitle).toBeUndefined();
+      expect(menu.items.map((item) => item.id)).toEqual(['rename', 'delete']);
+      expect(menu.dismissBeforeAction).toBe(true);
+      await act(async () => menu.items[0].onPress());
+      const field = control('rename.name', 'onChangeText');
+      expect(field.props.value).toBe(currentName);
+      await act(async () => field.props.onChangeText(newName));
+      await press('rename.save');
+    }
+    await longPress('pane.chip.x');
+    await renameFromMenu('同名标签', '同名标签', ' Review tab ');
+    expect(operation).toHaveBeenNthCalledWith(6, mac, 'rexRenameWindow', {
+      session: 'a',
+      window: 'x',
+      name: 'Review tab',
+    });
+    await act(async () => paneRow.props.long());
+    await renameFromMenu('two', 'two', ' Runner ');
+    expect(operation).toHaveBeenNthCalledWith(7, mac, 'rexRenamePane', {
+      session: 'a',
+      block: 'two',
+      name: 'Runner',
+    });
   } finally {
     await act(async () => screen?.unmount());
     contextMenu.close();

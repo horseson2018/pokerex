@@ -2,6 +2,7 @@ import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'reac
 import {
   AccessibilityInfo,
   Animated,
+  Easing,
   PanResponder,
   StyleSheet,
   useWindowDimensions,
@@ -14,7 +15,13 @@ type NavStackProps<T> = {
   renderItem: (item: T, index: number, isTop: boolean) => React.ReactNode;
   onPop: () => void;
   keyExtractor: (item: T, index: number) => string;
+  replaceFrom?: (item: T) => SlideFrom | undefined;
 };
+
+export const BACK_SWIPE_EDGE = 28;
+export type SlideFrom = 'left' | 'right';
+
+type Replacement<T> = {outgoing: T; incomingKey: string; side: SlideFrom};
 
 function slide(position: Animated.Value, toValue: number, done: () => void) {
   Animated.spring(position, {
@@ -62,6 +69,7 @@ function Layer({
   position,
   active,
   interactive,
+  offset = 0,
   children,
 }: {
   index: number;
@@ -69,6 +77,7 @@ function Layer({
   position: Animated.Value;
   active: boolean;
   interactive: boolean;
+  offset?: number | Animated.AnimatedInterpolation<number>;
   children: React.ReactNode;
 }) {
   const {palette} = useTheme();
@@ -94,7 +103,10 @@ function Layer({
       importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
       style={[
         StyleSheet.absoluteFill,
-        {backgroundColor: palette.bg, transform: [{translateX: motion.translateX}]},
+        {
+          backgroundColor: palette.bg,
+          transform: [{translateX: motion.translateX}, {translateX: offset}],
+        },
       ]}
     >
       {children}
@@ -107,10 +119,20 @@ function Layer({
   );
 }
 
-export function NavStack<T>({stack, renderItem, onPop, keyExtractor}: NavStackProps<T>) {
+export function NavStack<T>({
+  stack,
+  renderItem,
+  onPop,
+  keyExtractor,
+  replaceFrom,
+}: NavStackProps<T>) {
   const index = stack.length - 1;
-  const topKey = index >= 0 ? keyExtractor(stack[index], index) : null;
+  const top = stack[index];
+  const topKey = index >= 0 ? keyExtractor(top, index) : null;
+  const side = index >= 0 ? replaceFrom?.(top) : undefined;
   const [position] = useState(() => new Animated.Value(index));
+  const [replaceProgress] = useState(() => new Animated.Value(0));
+  const [replacing, setReplacing] = useState<Replacement<T> | null>(null);
   const [retained, setRetained] = useState(stack);
   const window = useWindowDimensions();
   const [layoutWidth, setLayoutWidth] = useState(0);
@@ -118,7 +140,7 @@ export function NavStack<T>({stack, renderItem, onPop, keyExtractor}: NavStackPr
   const reduced = useReduceMotion();
   const latestStack = useRef(stack);
   const popCallback = useRef(onPop);
-  const previous = useRef({index, topKey});
+  const previous = useRef({index, topKey, top});
   const moving = useRef(false);
   const dragging = useRef(false);
   const completedSwipe = useRef<string | null>(null);
@@ -129,6 +151,23 @@ export function NavStack<T>({stack, renderItem, onPop, keyExtractor}: NavStackPr
   const leaving =
     index >= 0 && retained.length > stack.length && keyExtractor(retained[index], index) === topKey;
   const pages = leaving && !reduced ? retained : stack;
+  const prior = previous.current;
+  const pendingReplacement =
+    !reduced && side && topKey && prior.topKey && prior.topKey !== topKey && prior.index === index
+      ? {outgoing: prior.top, incomingKey: topKey, side}
+      : null;
+  const replacement = !reduced
+    ? pendingReplacement ?? (replacing?.incomingKey === topKey ? replacing : null)
+    : null;
+  const displacement = (replacement?.side === 'left' ? -1 : 1) * width;
+  const incomingOffset = useMemo(
+    () => replaceProgress.interpolate({inputRange: [0, 1], outputRange: [displacement, 0]}),
+    [displacement, replaceProgress],
+  );
+  const outgoingOffset = useMemo(
+    () => replaceProgress.interpolate({inputRange: [0, 1], outputRange: [0, -displacement]}),
+    [displacement, replaceProgress],
+  );
   useLayoutEffect(() => {
     popCallback.current = onPop;
     latestStack.current = stack;
@@ -136,7 +175,7 @@ export function NavStack<T>({stack, renderItem, onPop, keyExtractor}: NavStackPr
   }, [onPop, stack]);
   useLayoutEffect(() => {
     const from = previous.current;
-    previous.current = {index, topKey};
+    previous.current = {index, topKey, top};
     const alreadyPopped =
       completedSwipe.current !== null &&
       completedSwipe.current === from.topKey &&
@@ -144,6 +183,34 @@ export function NavStack<T>({stack, renderItem, onPop, keyExtractor}: NavStackPr
     completedSwipe.current = null;
     dragging.current = false;
     position.stopAnimation();
+    replaceProgress.stopAnimation();
+    if (
+      !reduced &&
+      side &&
+      topKey &&
+      from.topKey &&
+      from.topKey !== topKey &&
+      from.index === index
+    ) {
+      moving.current = true;
+      position.setValue(index);
+      replaceProgress.setValue(0);
+      setReplacing({outgoing: from.top, incomingKey: topKey, side});
+      const animation = Animated.timing(replaceProgress, {
+        toValue: 1,
+        duration: 285,
+        easing: Easing.bezier(0.25, 0.7, 0.25, 1),
+        useNativeDriver: true,
+      });
+      animation.start(({finished}) => {
+        if (finished) {
+          moving.current = false;
+          setReplacing(null);
+        }
+      });
+      return () => animation.stop();
+    }
+    setReplacing(null);
     if (
       reduced ||
       index < 0 ||
@@ -163,7 +230,7 @@ export function NavStack<T>({stack, renderItem, onPop, keyExtractor}: NavStackPr
       });
     }
     return () => position.stopAnimation();
-  }, [index, topKey, reduced, position]);
+  }, [index, topKey, top, side, reduced, position, replaceProgress]);
 
   const responder = useMemo(() => {
     function finish(pop: boolean) {
@@ -191,7 +258,7 @@ export function NavStack<T>({stack, renderItem, onPop, keyExtractor}: NavStackPr
         !moving.current &&
         gesture.numberActiveTouches === 1 &&
         startX.current >= 0 &&
-        startX.current <= 28 &&
+        startX.current <= BACK_SWIPE_EDGE &&
         gesture.dx > 6 &&
         gesture.dx > 1.5 * Math.abs(gesture.dy),
       onPanResponderGrant: () => {
@@ -217,23 +284,42 @@ export function NavStack<T>({stack, renderItem, onPop, keyExtractor}: NavStackPr
       {...responder.panHandlers}
       onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}
     >
-      {pages.map((item, i) => {
+      {pages.flatMap((item, i) => {
         const key = keyExtractor(item, i);
         const active = i === index && key === topKey;
-        return (
+        const incoming = active && replacement;
+        const current = (
           <Layer
             key={key}
             index={i}
             width={width}
             position={position}
             active={active}
-            interactive={active && i === pages.length - 1}
+            interactive={active && !incoming && i === pages.length - 1}
+            offset={incoming ? (pendingReplacement ? displacement : incomingOffset) : 0}
           >
             <React.Activity mode={i >= index - 1 ? 'visible' : 'hidden'}>
               {renderItem(item, i, active)}
             </React.Activity>
           </Layer>
         );
+        if (!incoming) return current;
+        return [
+          <Layer
+            key={keyExtractor(incoming.outgoing, i)}
+            index={i}
+            width={width}
+            position={position}
+            active={false}
+            interactive={false}
+            offset={pendingReplacement ? 0 : outgoingOffset}
+          >
+            <React.Activity mode="visible">
+              {renderItem(incoming.outgoing, i, false)}
+            </React.Activity>
+          </Layer>,
+          current,
+        ];
       })}
     </View>
   );

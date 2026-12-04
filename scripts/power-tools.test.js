@@ -52,12 +52,7 @@ const pending = () => {
   });
   return {promise, resolve};
 };
-const renderHeader = (toggle, opts) => (
-  <>
-    {toggle}
-    {opts?.right}
-  </>
-);
+const renderHeader = (opts) => opts?.right ?? null;
 const snippet = (id, title, text = title, mode = 'run', extra = {}) => ({
   id,
   title,
@@ -229,14 +224,17 @@ describe('detail page power tools', () => {
     const {screen, connection, cleanup} = await mountTerminal();
     try {
       await lang('zh');
-      await press(byID(screen, 'detail.more'));
+      await press(byID(screen, 'detail.menu'));
+      // Power tools follow upstream's workbench / new-panel entries in the single header menu.
       expect(menuItems(open).map((item) => item.id)).toEqual([
-        'detail.more.snippets',
-        'detail.more.zoom',
-        'detail.more.focusMac',
+        'detail.workbench',
+        'detail.addPane',
+        'detail.snippets',
+        'detail.zoom',
+        'detail.focusMac',
       ]);
-      expect(menuItem(open, 'detail.more.zoom').label).toBe('最大化窗格');
-      await act(async () => menuItem(open, 'detail.more.zoom').onPress());
+      expect(menuItem(open, 'detail.zoom').label).toBe('最大化窗格');
+      await act(async () => menuItem(open, 'detail.zoom').onPress());
       expect(rpc).toHaveBeenCalledWith(
         mac,
         'rexZoomPane',
@@ -244,9 +242,9 @@ describe('detail page power tools', () => {
         connection,
       );
       expect(phone.zoomed(mac, {session, block: terminalPane.id})).toBe(true);
-      await press(byID(screen, 'detail.more'));
-      expect(menuItem(open, 'detail.more.zoom').label).toBe('还原窗格布局');
-      await act(async () => menuItem(open, 'detail.more.zoom').onPress());
+      await press(byID(screen, 'detail.menu'));
+      expect(menuItem(open, 'detail.zoom').label).toBe('还原窗格布局');
+      await act(async () => menuItem(open, 'detail.zoom').onPress());
       expect(rpc).toHaveBeenLastCalledWith(
         mac,
         'rexZoomPane',
@@ -270,18 +268,21 @@ describe('detail page power tools', () => {
     const {screen, connection, cleanup} = await mountTerminal();
     try {
       await lang('en');
-      await press(byID(screen, 'detail.more'));
-      await act(async () => menuItem(open, 'detail.more.focusMac').onPress());
+      await press(byID(screen, 'detail.menu'));
+      await act(async () => menuItem(open, 'detail.focusMac').onPress());
       expect(rpc).toHaveBeenCalledWith(
         mac,
         'rexFocusMac',
         expect.objectContaining({session, block: terminalPane.id}),
         connection,
       );
-      expect(visibleText(screen)).toContain('No connected Rex app was found on the Mac');
-      expect(visibleText(screen)).not.toMatch(han);
-      await press(byID(screen, 'detail.more'));
-      await act(async () => menuItem(open, 'detail.more.focusMac').onPress());
+      // Upstream surfaces pane problems through the header menu (subtitle + status item).
+      await press(byID(screen, 'detail.menu'));
+      expect(open.mock.lastCall[0].subtitle).toContain('No connected Rex app was found on the Mac');
+      expect(open.mock.lastCall[0].subtitle).not.toMatch(han);
+      expect(menuItem(open, 'detail.status')).toBeDefined();
+      await press(byID(screen, 'detail.menu'));
+      await act(async () => menuItem(open, 'detail.focusMac').onPress());
       expect(rpc.mock.calls.filter(([, kind]) => kind === 'rexFocusMac')).toHaveLength(2);
     } finally {
       await cleanup();
@@ -296,10 +297,10 @@ describe('detail page power tools', () => {
         connection.ready = false;
         phone.changed();
       });
-      await press(byID(screen, 'detail.more'));
-      expect(menuItem(open, 'detail.more.zoom').disabled).toBe(true);
-      expect(menuItem(open, 'detail.more.focusMac').disabled).toBe(true);
-      expect(menuItem(open, 'detail.more.snippets').disabled).toBeFalsy();
+      await press(byID(screen, 'detail.menu'));
+      expect(menuItem(open, 'detail.zoom').disabled).toBe(true);
+      expect(menuItem(open, 'detail.focusMac').disabled).toBe(true);
+      expect(menuItem(open, 'detail.snippets').disabled).toBeFalsy();
     } finally {
       await cleanup();
     }
@@ -439,15 +440,15 @@ describe('detail page power tools', () => {
       });
       await lang('zh');
       await act(async () => phone.edit(phone.draftKey(mac, t), 'Please check'));
-      await press(byID(screen, 'detail.more'));
-      await act(async () => menuItem(open, 'detail.more.snippets').onPress());
+      await press(byID(screen, 'detail.menu'));
+      await act(async () => menuItem(open, 'detail.snippets').onPress());
       expect(visibleText(screen)).toContain('点按发送到会话');
       await press(byID(screen, 'snippet.i'));
       expect(phone.draft(phone.draftKey(mac, t)).text).toBe('Please check and add tests');
       expect(rpc.mock.calls.filter(([, kind]) => kind === 'send')).toHaveLength(0);
 
-      await press(byID(screen, 'detail.more'));
-      await act(async () => menuItem(open, 'detail.more.snippets').onPress());
+      await press(byID(screen, 'detail.menu'));
+      await act(async () => menuItem(open, 'detail.snippets').onPress());
       await press(byID(screen, 'snippet.r'));
       const sends = rpc.mock.calls.filter(([, kind]) => kind === 'send');
       expect(sends).toHaveLength(1);

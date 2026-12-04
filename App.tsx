@@ -16,14 +16,34 @@ import {Create, Diagnostics, Home, Pair, Panes, Sessions, type Nav, type Route} 
 import {DetailPage, NoticePage, type HeaderOptions} from './src/Detail';
 import {Button, IconButton, Loading, s} from './src/ui';
 import {ContextMenuHost} from './src/ContextMenu';
-import {NavStack, useReduceMotion} from './src/NavStack';
+import {NavStack, useReduceMotion, type SlideFrom} from './src/NavStack';
 import {useTheme} from './src/theme';
 import {AppLockScreen, PrivacyShield, useAppLockLifecycle} from './src/AppLock';
 
-type Entry = {key: string; route: Route};
+type Entry = {key: string; route: Route; slideFrom?: SlideFrom};
 const home: Entry = {key: 'home', route: {page: 'home'}};
 const entryKey = (entry: Entry) => entry.key;
+const entrySlide = (entry: Entry) => entry.slideFrom;
 const AnimatedSafeArea = Animated.createAnimatedComponent(SafeAreaView);
+
+function routeTitle(route: Route) {
+  switch (route.page) {
+    case 'home':
+      return 'Pokerex';
+    case 'pair':
+      return t('pairMac');
+    case 'list':
+      return t('sessions');
+    case 'create':
+      return t('newSession');
+    case 'panes':
+      return phone.session(route.mac, route.session)?.name || t('paneClosed');
+    case 'detail':
+      return phone.pane(route.loc)?.name || t('paneClosed');
+    case 'notice':
+      return t('sessionAlert');
+  }
+}
 
 function Header({
   entry,
@@ -32,7 +52,6 @@ function Header({
   back,
   nav,
   openDiagnostics,
-  toggle,
   darkSurface = false,
   surfaceColor,
   right,
@@ -46,7 +65,6 @@ function Header({
   back: () => void;
   nav: Nav;
   openDiagnostics: () => void;
-  toggle?: React.ReactNode;
   surfaceColor: Animated.AnimatedInterpolation<string>;
   reportSurface: (key: string | null) => void;
   showSafeMode: boolean;
@@ -58,39 +76,32 @@ function Header({
     if (active) reportSurface(darkSurface ? entry.key : null);
   }, [active, darkSurface, entry.key, reportSurface]);
   const {route} = entry;
-  const detail = route.page === 'detail';
   return (
     <>
       <Animated.View
         style={[
           s.bar,
-          detail && {gap: 6},
           {backgroundColor: active ? surfaceColor : darkSurface ? palette.terminalBg : palette.bg},
         ]}
       >
-        <View style={[detail ? {flexShrink: 0} : s.grow, {alignItems: 'flex-start'}]}>
-          {canGoBack && (
-            <IconButton
-              icon="chevron.left"
-              id="nav.back"
-              label={t('back')}
-              onPress={back}
-              darkSurface={darkSurface}
-            />
-          )}
-        </View>
-        {toggle}
-        <View
-          style={[
-            detail ? {flexShrink: 0, minWidth: 36} : s.grow,
-            {
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'flex-end',
-              gap: detail ? 6 : 8,
-            },
-          ]}
+        {canGoBack && (
+          <IconButton
+            icon="chevron.left"
+            id="nav.back"
+            label={t('back')}
+            onPress={back}
+            darkSurface={darkSurface}
+          />
+        )}
+        <Text
+          testID="nav.title"
+          accessibilityRole="header"
+          numberOfLines={1}
+          style={[s.section, s.grow, {color: darkSurface ? palette.terminalInk : palette.ink}]}
         >
+          {routeTitle(route)}
+        </Text>
+        <View style={s.row}>
           {right}
           {route.page === 'home' && (
             <>
@@ -244,42 +255,45 @@ function Root() {
       (!loc?.thread || loc.thread === target.thread);
     phone.set('startup.last', same ? {...loc, ...target} : undefined).catch((e) => phone.report(e));
   }, [restored, route]);
-  const nav = useCallback((destination: Route, replace = false, source?: Entry) => {
-    const next = {route: destination, key: String(++sequence.current)};
-    setStack((current) => {
-      if (source && current[current.length - 1] !== source) return current;
-      const base = replace ? current.slice(0, -1) : current;
-      const parent = base.at(-1)?.route;
-      if (
-        replace &&
-        parent &&
-        ((destination.page === 'list' &&
-          parent.page === 'list' &&
-          parent.mac === destination.mac) ||
-          (destination.page === 'panes' &&
-            parent.page === 'panes' &&
-            parent.mac === destination.mac &&
-            parent.session === destination.session))
-      ) {
-        return base;
-      }
-      if (
-        destination.page === 'detail' &&
-        !destination.loc.event &&
-        !destination.loc.request &&
-        !(parent?.page === 'list' && parent.mac === destination.loc.mac) &&
-        !(
-          parent?.page === 'panes' &&
-          parent.session === destination.loc.session &&
-          parent.mac === destination.loc.mac
-        )
-      ) {
-        const {mac, session} = destination.loc;
-        return [...base, {key: next.key + '-panes', route: {page: 'panes', mac, session}}, next];
-      }
-      return [...base, next];
-    });
-  }, []);
+  const nav = useCallback(
+    (destination: Route, replace = false, source?: Entry, slideFrom?: SlideFrom) => {
+      const next = {route: destination, key: String(++sequence.current), slideFrom};
+      setStack((current) => {
+        if (source && current[current.length - 1] !== source) return current;
+        const base = replace ? current.slice(0, -1) : current;
+        const parent = base.at(-1)?.route;
+        if (
+          replace &&
+          parent &&
+          ((destination.page === 'list' &&
+            parent.page === 'list' &&
+            parent.mac === destination.mac) ||
+            (destination.page === 'panes' &&
+              parent.page === 'panes' &&
+              parent.mac === destination.mac &&
+              parent.session === destination.session))
+        ) {
+          return base;
+        }
+        if (
+          destination.page === 'detail' &&
+          !destination.loc.event &&
+          !destination.loc.request &&
+          !(parent?.page === 'list' && parent.mac === destination.loc.mac) &&
+          !(
+            parent?.page === 'panes' &&
+            parent.session === destination.loc.session &&
+            parent.mac === destination.loc.mac
+          )
+        ) {
+          const {mac, session} = destination.loc;
+          return [...base, {key: next.key + '-panes', route: {page: 'panes', mac, session}}, next];
+        }
+        return [...base, next];
+      });
+    },
+    [],
+  );
   const back = useCallback((source?: Entry) => {
     setStack((current) =>
       current.length > 1 && (!source || source === current[current.length - 1])
@@ -339,15 +353,14 @@ function Root() {
     };
   }, [nav]);
   function renderItem(entry: Entry, index: number, isTop: boolean) {
-    const navigate: Nav = (next, replace) => nav(next, replace, entry);
-    const header = (toggle?: React.ReactNode, opts?: HeaderOptions) => (
+    const navigate: Nav = (next, replace, slideFrom) => nav(next, replace, entry, slideFrom);
+    const header = (opts?: HeaderOptions) => (
       <Header
         entry={entry}
         canGoBack={index > 0}
         active={isTop}
         nav={navigate}
         back={() => back(entry)}
-        toggle={toggle}
         surfaceColor={surfaceColor}
         {...opts}
         openDiagnostics={() => setDiagnostics(true)}
@@ -394,7 +407,13 @@ function Root() {
         importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'}
       >
         {initialized && restored ? (
-          <NavStack stack={stack} renderItem={renderItem} keyExtractor={entryKey} onPop={back} />
+          <NavStack
+            stack={stack}
+            renderItem={renderItem}
+            keyExtractor={entryKey}
+            onPop={back}
+            replaceFrom={entrySlide}
+          />
         ) : (
           renderItem(top, stack.length - 1, true)
         )}

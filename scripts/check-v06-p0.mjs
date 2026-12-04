@@ -124,8 +124,8 @@ test('tabs retain first-seen window IDs even with duplicate names; list time and
     [7200000, '2 小时前'],
     [86400000, '昨天'],
   ])
-    assert.equal(relativeTime(now - delta, now), label);
-  assert.equal(relativeTime(undefined), '');
+    assert.equal(relativeTime(now - delta, now, 'zh'), label);
+  assert.equal(relativeTime(undefined, now, 'zh'), '');
 });
 
 test('React Native interaction, i18n, bubbles, and navigation regressions', () => {

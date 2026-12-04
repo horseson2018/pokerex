@@ -633,7 +633,11 @@ export function Row({
     >
       {!!icon && (
         <View style={[styles.rowIcon, {backgroundColor: palette.fillSoft}]}>
-          {typeof icon === 'string' ? <SymbolIcon name={icon} color={palette.ink} /> : icon}
+          {typeof icon === 'string' ? (
+            <SymbolIcon name={icon} size={22} color={palette.ink} />
+          ) : (
+            icon
+          )}
         </View>
       )}
       <View style={[s.grow, styles.rowBody]}>
@@ -945,9 +949,8 @@ const styles = StyleSheet.create({
   },
   rowBody: {minWidth: 0},
   rowIcon: {
-    minWidth: 32,
+    width: 32,
     height: 32,
-    paddingHorizontal: 4,
     borderRadius: 8,
     flexShrink: 0,
     justifyContent: 'center',

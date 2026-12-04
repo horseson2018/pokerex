@@ -29,7 +29,7 @@ export function agentLabel(name?: string) {
   return logoForAgent(name) === 'agy' ? antigravityLabel : name;
 }
 
-export function AgentLogo({agent, size = 24}: {agent: Agent; size?: number}) {
+export function AgentLogo({agent, size}: {agent: Agent; size: number}) {
   return (
     <Image
       accessible={false}
@@ -42,6 +42,7 @@ export function AgentLogo({agent, size = 24}: {agent: Agent; size?: number}) {
 
 export function paneRowIcon(name?: string) {
   const agent = logoForAgent(name);
-  if (agent) return <AgentLogo agent={agent} />;
+  // Antigravity has transparent margins around the mark.
+  if (agent) return <AgentLogo agent={agent} size={agent === 'agy' ? 24 : 18} />;
   return name ? 'sparkles' : 'terminal';
 }

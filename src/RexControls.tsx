@@ -1,5 +1,5 @@
 import {t, useI18n} from './i18n';
-import React, {useRef, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {ImageTray, type AttachmentUpdate} from './ImageTray';
@@ -7,6 +7,50 @@ import type {PendingAttachment, WidthMode} from './types';
 import {phone} from './store';
 import {haptic, useTheme} from './theme';
 import {SymbolIcon} from './ui';
+
+export const FONT_SCALES = [0.7, 0.85, 1, 1.15, 1.3, 1.45, 1.6] as const;
+export const MAX_LINE_HISTORY = 30;
+
+export function clampFontScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1;
+  let nearest: number = FONT_SCALES[0];
+  for (const candidate of FONT_SCALES) {
+    if (Math.abs(candidate - scale) < Math.abs(nearest - scale)) nearest = candidate;
+  }
+  return nearest;
+}
+
+export function stepFontScale(scale: number, delta: -1 | 1): number {
+  const current = clampFontScale(scale);
+  const index = FONT_SCALES.indexOf(current as (typeof FONT_SCALES)[number]);
+  const nextIndex = Math.max(0, Math.min(FONT_SCALES.length - 1, index + delta));
+  return FONT_SCALES[nextIndex];
+}
+
+export function pushLineHistory(entries: readonly string[], submitted: string): string[] {
+  if (!submitted.trim()) return [...entries];
+  if (entries[entries.length - 1] === submitted) return [...entries];
+  return [...entries, submitted].slice(-MAX_LINE_HISTORY);
+}
+
+export function navigateLineHistory(
+  entries: readonly string[],
+  cursor: number,
+  currentText: string,
+  savedDraft: string,
+  direction: 'prev' | 'next',
+): {cursor: number; text: string; savedDraft: string} | null {
+  if (direction === 'prev') {
+    if (!entries.length || cursor <= 0) return null;
+    const nextSaved = cursor >= entries.length ? currentText : savedDraft;
+    const nextCursor = Math.min(entries.length, cursor) - 1;
+    return {cursor: nextCursor, text: entries[nextCursor], savedDraft: nextSaved};
+  }
+  if (cursor >= entries.length) return null;
+  const nextCursor = cursor + 1;
+  const nextText = nextCursor >= entries.length ? savedDraft : entries[nextCursor];
+  return {cursor: nextCursor, text: nextText, savedDraft};
+}
 
 const keys = [
   ['Esc', 'escape'],
@@ -20,6 +64,7 @@ const keys = [
 
 function Keycap({
   label,
+  accessibilityLabel,
   id,
   disabled,
   selected,
@@ -27,6 +72,7 @@ function Keycap({
   icon,
 }: {
   label: string;
+  accessibilityLabel?: string;
   id?: string;
   disabled: boolean;
   selected?: boolean;
@@ -38,7 +84,7 @@ function Keycap({
     <Pressable
       testID={id}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{disabled, selected}}
       disabled={disabled}
       onPress={() => {
@@ -78,6 +124,10 @@ export function TerminalControls({
   altScreen = false,
   followingScreen = false,
   cycleWidthMode,
+  fontScale = 1,
+  onChangeFontScale,
+  history = [],
+  onRecordHistory,
 }: {
   inputRef: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
   agent: boolean;
@@ -94,6 +144,10 @@ export function TerminalControls({
   altScreen?: boolean;
   followingScreen?: boolean;
   cycleWidthMode?: () => void;
+  fontScale?: number;
+  onChangeFontScale?: (next: number) => void;
+  history?: readonly string[];
+  onRecordHistory?: (entry: string) => void;
 }) {
   useI18n();
   const {palette} = useTheme();
@@ -101,9 +155,29 @@ export function TerminalControls({
     [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [picking, setPicking] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState(history.length);
+  const [savedDraft, setSavedDraft] = useState('');
+  useEffect(() => {
+    setHistoryCursor(history.length);
+  }, [history.length]);
   const lock = useRef(false);
   const canSend = (!!text || attachments.length > 0) && ready && !sending && !picking;
   const canPick = ready && !sending && !picking && attachments.length < 4;
+  const clampedScale = clampFontScale(fontScale);
+  const atMinScale = clampedScale <= FONT_SCALES[0];
+  const atMaxScale = clampedScale >= FONT_SCALES[FONT_SCALES.length - 1];
+  const canPrevHistory = !sending && !picking && history.length > 0 && historyCursor > 0;
+  const canNextHistory = !sending && !picking && historyCursor < history.length;
+
+  function recallHistory(direction: 'prev' | 'next') {
+    const stepped = navigateLineHistory(history, historyCursor, text, savedDraft, direction);
+    if (!stepped) return;
+    haptic('selection');
+    setHistoryCursor(stepped.cursor);
+    setSavedDraft(stepped.savedDraft);
+    setText(stepped.text);
+  }
+
   async function chooseAttachment(kind: 'photo' | 'file') {
     if (lock.current || !canPick) return;
     lock.current = true;
@@ -130,12 +204,15 @@ export function TerminalControls({
     lock.current = true;
     setSending(true);
     try {
-      await submit(text, attachments, (id, changes) =>
+      const submitted = text;
+      await submit(submitted, attachments, (id, changes) =>
         setAttachments((items) =>
           items.map((item) => (item.localId === id ? {...item, ...changes} : item)),
         ),
       );
+      if (submitted.trim()) onRecordHistory?.(submitted);
       setText('');
+      setSavedDraft('');
       setAttachments([]);
       haptic('light');
     } catch (e) {
@@ -178,42 +255,110 @@ export function TerminalControls({
             );
           })}
         </View>
-        {cycleWidthMode && (
-          <Pressable
-            testID="tty.widthMode"
-            accessibilityRole="button"
-            accessibilityLabel={t('terminalLayout')}
-            hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
-            onPress={() => {
-              haptic('selection');
-              cycleWidthMode();
-            }}
-            style={({pressed}) => [
-              styles.widthPill,
-              widthMode !== 'auto' && styles.selectedTab,
-              pressed && {opacity: 0.65},
-            ]}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                {color: widthMode === 'auto' ? '#A9AAAA' : palette.terminalInk},
+        <View style={styles.rightControls}>
+          {onChangeFontScale && (
+            <View style={styles.scaleGroup}>
+              <Pressable
+                testID="tty.fontOut"
+                accessibilityRole="button"
+                accessibilityLabel={t('decreaseFontSize')}
+                accessibilityState={{disabled: atMinScale}}
+                disabled={atMinScale}
+                hitSlop={{top: 4, bottom: 4, left: 4, right: 2}}
+                onPress={() => {
+                  haptic('selection');
+                  onChangeFontScale(stepFontScale(clampedScale, -1));
+                }}
+                style={({pressed}) => [
+                  styles.scaleStep,
+                  {opacity: atMinScale ? 0.35 : pressed ? 0.65 : 1},
+                ]}
+              >
+                <Text style={[styles.scaleLabel, {color: palette.terminalInk}]}>A-</Text>
+              </Pressable>
+              <Pressable
+                testID="tty.fontReset"
+                accessibilityRole="button"
+                accessibilityLabel={t('resetFontSize')}
+                accessibilityState={{disabled: clampedScale === 1}}
+                disabled={clampedScale === 1}
+                hitSlop={{top: 4, bottom: 4}}
+                onPress={() => {
+                  haptic('selection');
+                  onChangeFontScale(1);
+                }}
+                style={({pressed}) => [
+                  styles.scaleValue,
+                  clampedScale !== 1 && styles.selectedTab,
+                  pressed && {opacity: 0.65},
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.scalePercent,
+                    {color: clampedScale === 1 ? '#A9AAAA' : palette.terminalInk},
+                  ]}
+                >
+                  {`${Math.round(clampedScale * 100)}%`}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="tty.fontIn"
+                accessibilityRole="button"
+                accessibilityLabel={t('increaseFontSize')}
+                accessibilityState={{disabled: atMaxScale}}
+                disabled={atMaxScale}
+                hitSlop={{top: 4, bottom: 4, left: 2, right: 4}}
+                onPress={() => {
+                  haptic('selection');
+                  onChangeFontScale(stepFontScale(clampedScale, 1));
+                }}
+                style={({pressed}) => [
+                  styles.scaleStep,
+                  {opacity: atMaxScale ? 0.35 : pressed ? 0.65 : 1},
+                ]}
+              >
+                <Text style={[styles.scaleLabel, {color: palette.terminalInk}]}>A+</Text>
+              </Pressable>
+            </View>
+          )}
+          {cycleWidthMode && (
+            <Pressable
+              testID="tty.widthMode"
+              accessibilityRole="button"
+              accessibilityLabel={t('terminalLayout')}
+              hitSlop={{top: 4, bottom: 4, left: 4, right: 4}}
+              onPress={() => {
+                haptic('selection');
+                cycleWidthMode();
+              }}
+              style={({pressed}) => [
+                styles.widthPill,
+                widthMode !== 'auto' && styles.selectedTab,
+                pressed && {opacity: 0.65},
               ]}
             >
-              {widthMode === 'auto'
-                ? followingScreen
-                  ? t('autoFollowScreen')
-                  : altScreen
-                  ? t('autoFitScreen')
-                  : t('autoWrap')
-                : widthMode === 'fit'
-                ? t('fitScreen')
-                : widthMode === 'original'
-                ? t('originalWidth')
-                : t('forceWrap')}
-            </Text>
-          </Pressable>
-        )}
+              <Text
+                style={[
+                  styles.tabText,
+                  {color: widthMode === 'auto' ? '#A9AAAA' : palette.terminalInk},
+                ]}
+              >
+                {widthMode === 'auto'
+                  ? followingScreen
+                    ? t('autoFollowScreen')
+                    : altScreen
+                    ? t('autoFitScreen')
+                    : t('autoWrap')
+                  : widthMode === 'fit'
+                  ? t('fitScreen')
+                  : widthMode === 'original'
+                  ? t('originalWidth')
+                  : t('forceWrap')}
+              </Text>
+            </Pressable>
+          )}
+        </View>
       </View>
       {line && !!attachments.length && (
         <ImageTray
@@ -258,7 +403,11 @@ export function TerminalControls({
             multiline
             value={text}
             editable={!sending}
-            onChangeText={setText}
+            onChangeText={(next) => {
+              setText(next);
+              setHistoryCursor(history.length);
+              setSavedDraft(next);
+            }}
             accessibilityLabel={t('terminalLineInput')}
             placeholder={t('terminalPlaceholder')}
             placeholderTextColor="#A9AAAA"
@@ -268,6 +417,40 @@ export function TerminalControls({
             spellCheck={false}
             style={[styles.input, {color: palette.terminalInk}]}
           />
+          {history.length > 0 && (
+            <View style={styles.historyBtns}>
+              <Pressable
+                testID="tty.historyPrev"
+                accessibilityRole="button"
+                accessibilityLabel={t('previousCommand')}
+                accessibilityState={{disabled: !canPrevHistory}}
+                disabled={!canPrevHistory}
+                hitSlop={3}
+                onPress={() => recallHistory('prev')}
+                style={({pressed}) => [
+                  styles.historyBtn,
+                  {opacity: !canPrevHistory ? 0.35 : pressed ? 0.65 : 1},
+                ]}
+              >
+                <SymbolIcon name="chevron.up" size={14} color={palette.terminalInk} />
+              </Pressable>
+              <Pressable
+                testID="tty.historyNext"
+                accessibilityRole="button"
+                accessibilityLabel={t('nextCommand')}
+                accessibilityState={{disabled: !canNextHistory}}
+                disabled={!canNextHistory}
+                hitSlop={3}
+                onPress={() => recallHistory('next')}
+                style={({pressed}) => [
+                  styles.historyBtn,
+                  {opacity: !canNextHistory ? 0.35 : pressed ? 0.65 : 1},
+                ]}
+              >
+                <SymbolIcon name="chevron.down" size={14} color={palette.terminalInk} />
+              </Pressable>
+            </View>
+          )}
           <Pressable
             accessibilityRole="button"
             testID="tty.submit"
@@ -299,6 +482,13 @@ export function TerminalControls({
               onPress={() => sendKey(key)}
             />
           ))}
+          <Keycap
+            id="key.ctrl+c"
+            label="^C"
+            accessibilityLabel={t('sendCtrlC')}
+            disabled={!ready}
+            onPress={() => sendKey('ctrl+c')}
+          />
           <Keycap label="Ctrl" selected={ctrl} disabled={!ready} onPress={toggleCtrl} />
           <Keycap
             id="tty.keyboard"
@@ -328,6 +518,34 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
+  rightControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  scaleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    padding: 2,
+    backgroundColor: '#1E2020',
+  },
+  scaleStep: {
+    minHeight: 24,
+    paddingHorizontal: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+  },
+  scaleValue: {
+    minHeight: 24,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+  },
+  scaleLabel: {fontFamily: 'Menlo', fontSize: 11, fontWeight: '600'},
+  scalePercent: {fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums']},
   tabs: {
     flexDirection: 'row',
     borderRadius: 14,
@@ -338,14 +556,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 24,
-    paddingHorizontal: 15,
+    paddingHorizontal: 13,
     borderRadius: 12,
   },
   widthPill: {
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 28,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderRadius: 14,
     backgroundColor: '#1E2020',
   },
@@ -354,7 +572,7 @@ const styles = StyleSheet.create({
   keys: {flexDirection: 'row', flexWrap: 'wrap', gap: 4},
   key: {
     flexGrow: 1,
-    minWidth: 30,
+    minWidth: 28,
     minHeight: 36,
     borderRadius: 8,
     alignItems: 'center',
@@ -362,8 +580,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   legend: {fontFamily: 'Menlo', fontSize: 13},
-  editor: {flexDirection: 'row', alignItems: 'flex-end', gap: 6, padding: 4, borderRadius: 21},
-  attach: {width: 36, height: 36, alignItems: 'center', justifyContent: 'center'},
+  editor: {flexDirection: 'row', alignItems: 'flex-end', gap: 4, padding: 4, borderRadius: 21},
+  attach: {width: 34, height: 36, alignItems: 'center', justifyContent: 'center'},
+  historyBtns: {flexDirection: 'row', alignItems: 'center', height: 36},
+  historyBtn: {width: 28, height: 36, alignItems: 'center', justifyContent: 'center'},
   send: {width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center'},
   input: {
     flex: 1,
@@ -371,7 +591,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     minHeight: 36,
     maxHeight: 96,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 8,
   },
 });

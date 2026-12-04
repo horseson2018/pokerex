@@ -509,6 +509,12 @@ const zh = {
   ciFailing: 'CI 失败',
   ciPending: 'CI 运行中',
   ciNone: '无检查',
+  decreaseFontSize: '缩小终端字号',
+  increaseFontSize: '放大终端字号',
+  resetFontSize: '重置终端字号',
+  previousCommand: '上一条命令',
+  nextCommand: '下一条命令',
+  sendCtrlC: '发送 Ctrl+C 中断',
 } as const;
 
 const en = {
@@ -1018,6 +1024,12 @@ const en = {
   ciFailing: 'CI Failing',
   ciPending: 'CI Pending',
   ciNone: 'No Checks',
+  decreaseFontSize: 'Decrease terminal font size',
+  increaseFontSize: 'Increase terminal font size',
+  resetFontSize: 'Reset terminal font size',
+  previousCommand: 'Previous command',
+  nextCommand: 'Next command',
+  sendCtrlC: 'Send Ctrl+C interrupt',
 } satisfies Record<keyof typeof zh, string>;
 
 export const dictionaries = {zh, en};

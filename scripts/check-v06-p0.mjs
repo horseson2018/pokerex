@@ -142,6 +142,7 @@ test('React Native interaction, i18n, bubbles, and navigation regressions', () =
       'scripts/chat-bubbles.test.js',
       'scripts/media-display.test.js',
       'scripts/pane-dock.test.js',
+      'scripts/terminal-controls.test.js',
     ],
     {stdio: 'inherit'},
   );

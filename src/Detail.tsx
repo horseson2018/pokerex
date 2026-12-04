@@ -76,7 +76,7 @@ import {useReduceMotion} from './NavStack';
 
 import {PaneDock} from './PaneDock';
 import {useTerminalViewport} from './useTerminalViewport';
-import {TerminalControls} from './RexControls';
+import {clampFontScale, pushLineHistory, TerminalControls} from './RexControls';
 import {defaultCommands, QueuedBar, SlashMenu} from './SlashMenu';
 
 type Mode = '会话' | '终端';
@@ -285,7 +285,11 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     );
   const id = targetID(mac, t),
     cacheKey = key(mac, 'history', loc.session, pane.id, pane.run, pane.thread || pane.stamp),
-    modeKey = key(mac, 'view', loc.session, pane.id);
+    modeKey = key(mac, 'view', loc.session, pane.id),
+    fontScaleKey = key(mac, 'fontScale'),
+    ttyHistoryKey = key(mac, 'ttyHistory', loc.session, pane.id);
+  const fontScale = clampFontScale(phone.get<number>(fontScaleKey, 1));
+  const ttyHistory = phone.get<string[]>(ttyHistoryKey, []);
   const [widthMode, setWidthMode] = useState<WidthMode>('auto');
   const [gridSize, setGridSize] = useState({columns: 0, rows: 0, alt: false});
   function cycleWidthMode() {
@@ -1687,7 +1691,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               if (owner === id) phone.saveReading(mac, gridKey, {x, y});
             }}
             widthMode={widthMode}
-            fontScale={1}
+            fontScale={fontScale}
             snapshot={snapshotForGrid}
             inputLabel={translateText('terminalInput')}
             screenLabel={translateText('terminalScreen')}
@@ -1744,6 +1748,17 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             altScreen={gridSize.alt}
             followingScreen={followingScreen}
             cycleWidthMode={cycleWidthMode}
+            fontScale={fontScale}
+            onChangeFontScale={(next) => {
+              phone.set(fontScaleKey, clampFontScale(next), true).catch((e) => phone.report(e));
+            }}
+            history={ttyHistory}
+            onRecordHistory={(entry) => {
+              const currentHistory = phone.get<string[]>(ttyHistoryKey, []);
+              const updated = pushLineHistory(currentHistory, entry);
+              if (updated !== currentHistory)
+                phone.set(ttyHistoryKey, updated).catch((e) => phone.report(e));
+            }}
           />
         </Animated.View>
       </View>

@@ -1,5 +1,5 @@
 import {localizeError, t, useI18n, type MessageKey} from './i18n';
-import React, {useMemo, useState} from 'react';
+import React, {useMemo, useRef, useState} from 'react';
 import {Alert, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Native from '../specs/NativeFerry';
 import {anchorFromEvent, contextMenu} from './ContextMenu';
@@ -149,7 +149,7 @@ export function SnippetSheet({
   context: 'terminal' | 'chat';
   enabled: boolean;
   onClose: () => void;
-  onUse: (snippet: Snippet, mode: SnippetMode) => Promise<void> | void;
+  onUse: (snippet: Snippet, mode: SnippetMode) => Promise<'pasted' | void> | void;
 }) {
   usePhone();
   useI18n();
@@ -157,6 +157,10 @@ export function SnippetSheet({
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Editing>();
   const [error, setError] = useState('');
+  const applying = useRef(false);
+  const [delivery, setDelivery] = useState<'idle' | 'sending' | 'pasted'>('idle');
+  const blocked = delivery !== 'idle';
+  const problem = delivery === 'pasted' ? t('snippetPastedUnconfirmed') : error;
   const list = phone.snippets;
   const shown = useMemo(() => filterSnippets(list, query), [list, query]);
   const recent = useMemo(
@@ -164,19 +168,28 @@ export function SnippetSheet({
     [list, query],
   );
   async function apply(snippet: Snippet, mode: SnippetMode = snippet.mode) {
+    if (applying.current) return;
     if (!enabled) {
       haptic('warning');
       setError(t('snippetUnavailable'));
       return;
     }
+    applying.current = true;
+    setDelivery('sending');
+    haptic('selection');
     setError('');
     try {
-      await onUse(snippet, mode);
+      if ((await onUse(snippet, mode)) === 'pasted') {
+        setDelivery('pasted');
+        return;
+      }
       phone
         .saveSnippets(markSnippetUsed(phone.snippets, snippet.id, Date.now()))
         .catch((e) => phone.report(e));
       onClose();
     } catch (e) {
+      applying.current = false;
+      setDelivery('idle');
       setError(localizeError(e instanceof Error ? e.message : String(e)));
     }
   }
@@ -194,6 +207,7 @@ export function SnippetSheet({
     ]);
   }
   function openMenu(snippet: Snippet, event?: Parameters<typeof anchorFromEvent>[0]) {
+    if (applying.current) return;
     const index = phone.snippets.findIndex((v) => v.id === snippet.id);
     const total = phone.snippets.length;
     const move = (delta: number) =>
@@ -259,10 +273,8 @@ export function SnippetSheet({
       icon={snippet.mode === 'run' ? 'return' : 'text.cursor'}
       title={snippet.title}
       sub={snippetPreview(snippet.text)}
-      action={() => {
-        haptic('selection');
-        apply(snippet);
-      }}
+      disabled={blocked}
+      action={() => apply(snippet)}
       long={(event) => openMenu(snippet, event)}
     />
   );
@@ -310,7 +322,7 @@ export function SnippetSheet({
                 testID="snippet.add"
                 accessibilityRole="button"
                 accessibilityLabel={t('newSnippet')}
-                disabled={list.length >= MAX_SNIPPETS}
+                disabled={blocked || list.length >= MAX_SNIPPETS}
                 hitSlop={6}
                 onPress={() => {
                   haptic('light');
@@ -320,16 +332,16 @@ export function SnippetSheet({
                   styles.add,
                   {
                     backgroundColor: palette.ink,
-                    opacity: list.length >= MAX_SNIPPETS ? 0.4 : pressed ? 0.72 : 1,
+                    opacity: blocked || list.length >= MAX_SNIPPETS ? 0.4 : pressed ? 0.72 : 1,
                   },
                 ]}
               >
                 <Text style={[styles.addLabel, {color: palette.bg}]}>＋</Text>
               </Pressable>
             </View>
-            {!!error && (
+            {!!problem && (
               <Text testID="snippet.error" style={[s.error, {color: palette.danger}]}>
-                {error}
+                {problem}
               </Text>
             )}
             {!list.length ? (

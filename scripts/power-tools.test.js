@@ -9,7 +9,7 @@ import {canStageAll, PaneDock} from '../src/PaneDock';
 import {EXTRA_KEYS, isAllowedKey, TerminalControls} from '../src/RexControls';
 import {SnippetSheet} from '../src/SnippetSheet';
 import {phone} from '../src/store';
-import {key, targetOf} from '../src/types';
+import {key, targetID, targetOf} from '../src/types';
 import {Row} from '../src/ui';
 
 jest.mock('../specs/FerryGridNativeComponent', () => 'FerryGrid');
@@ -370,7 +370,10 @@ describe('detail page power tools', () => {
 
   test('a failed terminal snippet keeps the sheet open with the localized error', async () => {
     await phone.saveSnippets([snippet('a', 'status', 'git status')]);
-    jest.spyOn(phone, 'sendKey').mockRejectedValue(Error('原终端画面已变化，请核对后重试'));
+    const sendKey = jest
+      .spyOn(phone, 'sendKey')
+      .mockRejectedValueOnce(Error('原终端画面已变化，请核对后重试'))
+      .mockResolvedValue({sent: true});
     const {screen, cleanup} = await mountTerminal();
     try {
       await lang('zh');
@@ -384,6 +387,126 @@ describe('detail page power tools', () => {
           .children,
       ).toContain('原终端画面已变化');
       expect(phone.snippets[0].uses).toBeUndefined();
+
+      await press(byID(screen, 'snippet.a'));
+      expect(sendKey).toHaveBeenCalledTimes(3);
+      expect(phone.snippets[0].uses).toBe(1);
+      expect(screen.root.findAll((n) => n.props.testID === 'snippet.sheet')).toHaveLength(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test('terminal snippet taps and a queued long-press insert share the same delivery lock', async () => {
+    await phone.saveSnippets([snippet('a', 'status', 'git status'), snippet('b', 'logs')]);
+    const paste = pending();
+    const enter = pending();
+    const sendKey = jest
+      .spyOn(phone, 'sendKey')
+      .mockReturnValueOnce(paste.promise)
+      .mockReturnValueOnce(enter.promise)
+      .mockResolvedValue({sent: true});
+    const open = jest.spyOn(contextMenu, 'open');
+    const {screen, cleanup} = await mountTerminal();
+    try {
+      await press(byID(screen, 'tty.snippets'));
+      await act(async () => rowTitled(screen, 'status').props.long({}));
+      const insert = menuItem(open, 'snippet.menu.insert').onPress;
+      const run = byID(screen, 'snippet.a').props.onPress;
+      const other = byID(screen, 'snippet.b').props.onPress;
+
+      await act(async () => {
+        run();
+        run();
+        insert();
+      });
+      expect(sendKey.mock.calls.map((call) => call[3])).toEqual([
+        expect.objectContaining({text: 'git status', lineInput: true}),
+      ]);
+
+      await act(async () => paste.resolve({sent: true}));
+      await act(async () => {
+        run();
+        other();
+        insert();
+      });
+      expect(sendKey).toHaveBeenCalledTimes(2);
+      expect(sendKey.mock.lastCall[3]).toEqual(expect.objectContaining({key: 'enter'}));
+      expect(phone.snippets[0].uses).toBeUndefined();
+
+      await act(async () => enter.resolve({sent: true}));
+      expect(phone.get(key(mac, 'ttyHistory', session, terminalPane.id), [])).toEqual([
+        'git status',
+      ]);
+      expect(phone.snippets[0].uses).toBe(1);
+      expect(phone.snippets[1].uses).toBeUndefined();
+      expect(screen.root.findAll((n) => n.props.testID === 'snippet.sheet')).toHaveLength(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test('a pasted terminal snippet with a failed Enter stays open and cannot paste again', async () => {
+    await phone.saveSnippets([snippet('a', 'status', 'git status')]);
+    const sendKey = jest
+      .spyOn(phone, 'sendKey')
+      .mockResolvedValueOnce({sent: true})
+      .mockRejectedValueOnce(Error('Enter failed'))
+      .mockResolvedValue({sent: true});
+    const open = jest.spyOn(contextMenu, 'open');
+    const {screen, cleanup} = await mountTerminal();
+    try {
+      await lang('zh');
+      await press(byID(screen, 'tty.snippets'));
+      await act(async () => rowTitled(screen, 'status').props.long({}));
+      const insert = menuItem(open, 'snippet.menu.insert').onPress;
+      const run = byID(screen, 'snippet.a').props.onPress;
+      await act(async () => run());
+      const error = () =>
+        screen.root.findAllByType(Text).find((node) => node.props.testID === 'snippet.error');
+      expect(error()?.props.children).toContain('已粘贴，未确认执行');
+      expect(phone.get(key(mac, 'ttyHistory', session, terminalPane.id), [])).toEqual([]);
+      expect(phone.snippets[0].uses).toBeUndefined();
+
+      await lang('en');
+      expect(error()?.props.children).toContain('Pasted. Execution could not be confirmed.');
+      expect(byID(screen, 'snippet.a').props.disabled).toBe(true);
+      await act(async () => {
+        run();
+        insert();
+      });
+      expect(sendKey).toHaveBeenCalledTimes(2);
+
+      const close = screen.root.findAll(
+        (node) =>
+          node.props.accessibilityLabel === 'Close' && typeof node.props.onPress === 'function',
+      )[0];
+      await press(close);
+      await press(byID(screen, 'key.enter'));
+      expect(sendKey).toHaveBeenCalledTimes(3);
+      expect(sendKey.mock.lastCall[3]).toEqual({key: 'enter'});
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test('manual line input keeps its pasted draft handling when Enter fails', async () => {
+    jest
+      .spyOn(phone, 'sendKey')
+      .mockResolvedValueOnce({sent: true})
+      .mockRejectedValueOnce(Error('Enter failed'));
+    const report = jest.spyOn(phone, 'report');
+    const {screen, cleanup} = await mountTerminal();
+    try {
+      await lang('zh');
+      await press(byID(screen, 'tab.整行'));
+      await act(async () => input(screen, 'tty.line').props.onChangeText('git status'));
+      await press(byID(screen, 'tty.submit'));
+      expect(report).toHaveBeenCalledWith('内容已送入终端，请核对画面后手动回车');
+      expect(input(screen, 'tty.line').props.value).toBe('');
+      expect(phone.get(key(mac, 'ttyHistory', session, terminalPane.id), [])).toEqual([
+        'git status',
+      ]);
     } finally {
       await cleanup();
     }
@@ -404,6 +527,19 @@ describe('detail page power tools', () => {
       updatedAt: 10,
     };
     const t = targetOf(session, chatPane);
+    const id = targetID(mac, t);
+    const draftKey = phone.draftKey(mac, t);
+    const quoteKey = key(mac, 'quote', id);
+    const imageKey = key(mac, 'draftPhotos', id);
+    const outboxKey = key(mac, 'outbox', id);
+    const quote = {text: 'An existing quote'};
+    const photo = {
+      localId: 'draft-photo',
+      name: 'pic.jpg',
+      mime: 'image/jpeg',
+      base64: 'YQ==',
+      status: 'ready',
+    };
     await phone.set(key(mac, 'catalog'), {
       sessions: [{id: session, name: 'Work', blocks: [chatPane]}],
       projects: [],
@@ -439,12 +575,21 @@ describe('detail page power tools', () => {
         );
       });
       await lang('zh');
-      await act(async () => phone.edit(phone.draftKey(mac, t), 'Please check'));
+      await act(async () => {
+        await phone.set(key(mac, 'photo', photo.localId), photo);
+        await phone.set(imageKey, [photo.localId]);
+        await phone.set(quoteKey, quote);
+        phone.edit(draftKey, 'Please check');
+      });
+      const upload = jest.spyOn(phone, 'uploadImage').mockResolvedValue({id: 'uploaded'});
       await press(byID(screen, 'detail.menu'));
       await act(async () => menuItem(open, 'detail.snippets').onPress());
       expect(visibleText(screen)).toContain('点按发送到会话');
       await press(byID(screen, 'snippet.i'));
-      expect(phone.draft(phone.draftKey(mac, t)).text).toBe('Please check and add tests');
+      const draft = phone.draft(draftKey);
+      expect(draft.text).toBe('Please check and add tests');
+      expect(phone.get(quoteKey, undefined)).toEqual(quote);
+      expect(phone.get(imageKey, [])).toEqual([photo.localId]);
       expect(rpc.mock.calls.filter(([, kind]) => kind === 'send')).toHaveLength(0);
 
       await press(byID(screen, 'detail.menu'));
@@ -453,10 +598,45 @@ describe('detail page power tools', () => {
       const sends = rpc.mock.calls.filter(([, kind]) => kind === 'send');
       expect(sends).toHaveLength(1);
       expect(sends[0][2]).toEqual(expect.objectContaining({text: 'Please review the diff'}));
+      expect(sends[0][2].images).toBeUndefined();
+      expect(upload).not.toHaveBeenCalled();
+      expect(phone.outbox(outboxKey)).toEqual([
+        expect.objectContaining({
+          text: 'Please review the diff',
+          op: sends[0][2].op,
+          dispatched: true,
+          images: [],
+          status: 'sent',
+        }),
+      ]);
+      expect(phone.draft(draftKey)).toEqual(draft);
+      expect(phone.get(quoteKey, undefined)).toEqual(quote);
+      expect(phone.get(imageKey, [])).toEqual([photo.localId]);
+      expect(phone.photo(mac, photo.localId)).toEqual(photo);
+
+      rpc.mockResolvedValueOnce({status: 'rejected', result: {message: 'Cannot send'}});
+      await press(byID(screen, 'detail.menu'));
+      await act(async () => menuItem(open, 'detail.snippets').onPress());
+      await press(byID(screen, 'snippet.r'));
+      expect(phone.outbox(outboxKey).at(-1)).toMatchObject({
+        text: 'Please review the diff',
+        images: [],
+        status: 'failed',
+        error: 'Cannot send',
+      });
+      expect(phone.snippets.find((s) => s.id === 'r').uses).toBe(1);
+      expect(phone.draft(draftKey)).toEqual(draft);
+      expect(phone.get(quoteKey, undefined)).toEqual(quote);
+      expect(phone.get(imageKey, [])).toEqual([photo.localId]);
     } finally {
       poll.resolve({...t, unchanged: true});
       if (screen) await act(async () => screen.unmount());
       phone.connections.delete(mac);
+      await Promise.all(
+        [draftKey, quoteKey, imageKey, outboxKey, key(mac, 'photo', photo.localId)].map((k) =>
+          phone.set(k, undefined),
+        ),
+      );
     }
   });
 });

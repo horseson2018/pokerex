@@ -372,6 +372,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   }, [pane.id]);
   const [addingPane, setAddingPane] = useState(false);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const terminalSnippetPending = useRef(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
   function selectPane(p: Pane, slideFrom?: SlideFrom) {
     setSwitcher(false);
@@ -1180,8 +1181,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       },
       valid,
     );
-    if (ids.length && !text.trim() && !pane.agent) return;
-    if (!enter) return;
+    if (!enter || (ids.length && !text.trim() && !pane.agent)) return true;
     try {
       // Typing changes the PTY fingerprint. Enter must refer to the new frame.
       const updated = pane.manual
@@ -1190,8 +1190,9 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       if (updated && (!matching(t, updated) || !updated.frameID))
         throw Error(translateText('screenChanged'));
       await phone.sendKey(mac, t, c, {...args, key: 'enter', frameID: updated?.frameID}, valid);
+      return true;
     } catch {
-      phone.report(translateText('sentToTerminal'));
+      return false;
     }
   }
   const darkSurface = mode === '终端';
@@ -1200,20 +1201,26 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     const updated = pushLineHistory(currentHistory, entry);
     if (updated !== currentHistory) phone.set(ttyHistoryKey, updated).catch((e) => phone.report(e));
   }
-  async function deliverSnippet(snippet: Snippet, delivery: SnippetMode) {
+  async function deliverSnippet(snippet: Snippet, delivery: SnippetMode): Promise<'pasted' | void> {
     if (current.current === '终端') {
-      const {text} = terminalDelivery(snippet);
-      await submitLine(text, [], () => {}, delivery === 'run');
-      if (delivery === 'run') recordTerminalHistory(text);
+      // The sheet can be dismissed or remounted while the terminal request is still in flight.
+      if (terminalSnippetPending.current) throw Error(translateText('snippetUnavailable'));
+      terminalSnippetPending.current = true;
+      try {
+        const {text, enter} = terminalDelivery({...snippet, mode: delivery});
+        if (!(await submitLine(text, [], () => {}, enter))) return 'pasted';
+        if (enter) recordTerminalHistory(text);
+      } finally {
+        terminalSnippetPending.current = false;
+      }
       return;
     }
     if (delivery === 'insert') {
       phone.edit(draftKey, insertIntoDraft(phone.draft(draftKey).text, snippet.text));
       return;
     }
-    phone.edit(draftKey, snippet.text);
-    const sent = await sendDraft(snippet.text);
-    if (sent === false) throw Error(translateText('snippetUnavailable'));
+    const sent = await action('send', {text: snippet.text, turn: turn || ''});
+    if (!sent) throw Error(translateText('snippetUnavailable'));
   }
   async function layoutAction(run: () => Promise<unknown>) {
     if (layoutBusy) return;
@@ -1873,7 +1880,10 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               inputEpoch.current++;
             }}
             ready={screenReady}
-            submit={submitLine}
+            submit={async (text, attachments, update) => {
+              if (!(await submitLine(text, attachments, update)))
+                phone.report(translateText('sentToTerminal'));
+            }}
             sendKey={(keyName) => sendKey({key: keyName})}
             ctrl={ctrl}
             toggleCtrl={() => {

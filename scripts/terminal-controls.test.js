@@ -11,6 +11,7 @@ import {
   navigateLineHistory,
   pushLineHistory,
   stepFontScale,
+  TerminalControls,
 } from '../src/RexControls';
 import {phone} from '../src/store';
 import {key} from '../src/types';
@@ -33,6 +34,8 @@ jest.mock('react-native-safe-area-context', () => {
 const han = /\p{Script=Han}/u;
 const byID = (screen, id) =>
   screen.root.findAll((n) => n.props.testID === id && typeof n.props.onPress === 'function')[0];
+const lineInput = (screen) =>
+  screen.root.findAllByType(TextInput).find((n) => n.props.testID === 'tty.line');
 const press = async (node) =>
   act(async () => {
     await node.props.onPress();
@@ -56,11 +59,10 @@ test('font scale clamping/stepping and line history navigation preserve drafts a
     FONT_SCALES[FONT_SCALES.length - 1],
   );
 
-  let history = [];
-  history = pushLineHistory(history, '   ');
-  expect(history).toEqual([]);
-  history = pushLineHistory(history, 'git status');
-  history = pushLineHistory(history, 'git status');
+  const emptyHistory = [];
+  expect(pushLineHistory(emptyHistory, '   ')).toBe(emptyHistory);
+  let history = pushLineHistory(emptyHistory, 'git status');
+  expect(pushLineHistory(history, 'git status')).toBe(history);
   expect(history).toEqual(['git status']);
   for (let i = 1; i <= MAX_LINE_HISTORY + 5; i++) {
     history = pushLineHistory(history, `cmd-${i}`);
@@ -169,28 +171,51 @@ test('DetailPage wires terminal font zoom to FerryGrid, sends ^C keycap, and rec
 
     // Switch to line mode, send two commands, and recall history while preserving draft
     await press(byID(screen, 'tab.整行'));
-    const lineInput = () =>
-      screen.root.findAllByType(TextInput).find((n) => n.props.testID === 'tty.line');
     expect(byID(screen, 'tty.historyPrev')).toBeUndefined();
 
-    await act(async () => lineInput().props.onChangeText('git status'));
+    await act(async () => lineInput(screen).props.onChangeText('git status'));
     await press(byID(screen, 'tty.submit'));
-    await act(async () => lineInput().props.onChangeText('npm test'));
+    await act(async () => lineInput(screen).props.onChangeText('npm test'));
     await press(byID(screen, 'tty.submit'));
 
-    expect(byID(screen, 'tty.historyPrev')).toBeDefined();
-    await act(async () => lineInput().props.onChangeText('wip command'));
+    const historyKey = key(mac, 'ttyHistory', session, pane.id);
+    const historyWrites = () => Native.store.mock.calls.filter(([k]) => k === historyKey);
+    expect(historyWrites()).toHaveLength(2);
+    await press(byID(screen, 'tty.historyPrev'));
+    expect(lineInput(screen).props.value).toBe('npm test');
+
+    const failure = Error('line send failed');
+    const report = jest.spyOn(phone, 'report').mockImplementation(() => {});
+    sendKey.mockRejectedValueOnce(failure);
+    await press(byID(screen, 'tty.submit'));
+    expect(report).toHaveBeenCalledWith(failure);
+    expect(lineInput(screen).props.value).toBe('npm test');
+    expect(byID(screen, 'tty.historyNext').props.disabled).toBe(false);
+    expect(historyWrites()).toHaveLength(2);
+
+    await press(byID(screen, 'tty.submit'));
+    expect(lineInput(screen).props.value).toBe('');
+    await press(byID(screen, 'tty.historyPrev'));
+    expect(lineInput(screen).props.value).toBe('npm test');
+    expect(phone.get(historyKey, [])).toEqual(['git status', 'npm test']);
+    expect(historyWrites()).toHaveLength(2);
+    await press(byID(screen, 'tty.historyNext'));
+    expect(lineInput(screen).props.value).toBe('');
 
     await press(byID(screen, 'tty.historyPrev'));
-    expect(lineInput().props.value).toBe('npm test');
+    await act(async () => lineInput(screen).props.onChangeText('wip command'));
+    expect(byID(screen, 'tty.historyNext').props.disabled).toBe(true);
+
     await press(byID(screen, 'tty.historyPrev'));
-    expect(lineInput().props.value).toBe('git status');
+    expect(lineInput(screen).props.value).toBe('npm test');
+    await press(byID(screen, 'tty.historyPrev'));
+    expect(lineInput(screen).props.value).toBe('git status');
     expect(byID(screen, 'tty.historyPrev').props.disabled).toBe(true);
 
     await press(byID(screen, 'tty.historyNext'));
-    expect(lineInput().props.value).toBe('npm test');
+    expect(lineInput(screen).props.value).toBe('npm test');
     await press(byID(screen, 'tty.historyNext'));
-    expect(lineInput().props.value).toBe('wip command');
+    expect(lineInput(screen).props.value).toBe('wip command');
     expect(byID(screen, 'tty.historyNext').props.disabled).toBe(true);
 
     // Verify clean English localization without Han characters
@@ -205,5 +230,53 @@ test('DetailPage wires terminal font zoom to FerryGrid, sends ^C keycap, and rec
     });
     if (screen) await act(async () => screen.unmount());
     phone.connections.delete(mac);
+  }
+});
+
+test('line history recalls the command just sent when already at capacity', async () => {
+  const historyAtCapacity = Array.from({length: MAX_LINE_HISTORY}, (_, i) => `cmd-${i + 1}`);
+  const submit = jest.fn().mockResolvedValue(undefined);
+  const noop = () => {};
+
+  function Controls() {
+    const inputRef = React.useRef(null);
+    const [history, setHistory] = React.useState(historyAtCapacity);
+    return (
+      <TerminalControls
+        inputRef={inputRef}
+        agent={false}
+        line
+        setLine={noop}
+        ready
+        submit={submit}
+        sendKey={noop}
+        ctrl={false}
+        toggleCtrl={noop}
+        keyboard={false}
+        toggleKeyboard={noop}
+        history={history}
+        onRecordHistory={(entry) => setHistory((current) => pushLineHistory(current, entry))}
+      />
+    );
+  }
+
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(<Controls />);
+    });
+    await press(byID(screen, 'tty.historyPrev'));
+    await press(byID(screen, 'tty.historyPrev'));
+    const recalled = historyAtCapacity.at(-2);
+    expect(lineInput(screen).props.value).toBe(recalled);
+
+    await press(byID(screen, 'tty.submit'));
+    expect(submit).toHaveBeenCalledWith(recalled, [], expect.any(Function));
+    await press(byID(screen, 'tty.historyPrev'));
+    expect(lineInput(screen).props.value).toBe(recalled);
+    await press(byID(screen, 'tty.historyPrev'));
+    expect(lineInput(screen).props.value).toBe(historyAtCapacity.at(-1));
+  } finally {
+    if (screen) await act(async () => screen.unmount());
   }
 });

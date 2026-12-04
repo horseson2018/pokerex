@@ -534,6 +534,7 @@ const zh = {
   snippetLimitReached: '最多保存 {max} 个片段',
   snippetDuplicateTitle: '已有同名片段',
   snippetUnavailable: '当前无法发送，请等待连接或同步完成',
+  snippetPastedUnconfirmed: '已粘贴，未确认执行。请返回终端核对，若输入仍在，可手动回车或清除。',
   security: '安全',
   appLock: '应用锁',
   appLockHint: '回到 App 时需要验证身份；在多任务切换器中隐藏内容。',
@@ -1088,6 +1089,8 @@ const en = {
   snippetLimitReached: 'You can save up to {max} snippets',
   snippetDuplicateTitle: 'A snippet with this name already exists',
   snippetUnavailable: 'Cannot send right now. Wait for the connection or sync to finish.',
+  snippetPastedUnconfirmed:
+    'Pasted. Execution could not be confirmed. Check the terminal. If the input is still there, press Enter or clear it.',
   security: 'Security',
   appLock: 'App Lock',
   appLockHint:

@@ -137,13 +137,14 @@ test('groupByProject lists a session once per distinct project, sorted by name',
   const c = session('c', []);
   const d = session('d', ['alpha']);
   const groups = groupByProject([a, b, c, d]);
+  const collator = new Intl.Collator();
   assert.deepEqual(
     groups.map(([name, rows]) => [name, rows.map((s) => s.id)]),
     [
       ['alpha', ['a', 'd']],
       ['zeta', ['a']],
       ['未指定项目', ['b', 'c']],
-    ],
+    ].sort(([a], [b]) => collator.compare(a, b)),
   );
 });
 

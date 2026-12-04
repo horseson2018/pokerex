@@ -11,7 +11,8 @@
     "check:source": "npm run typecheck && npm run lint -- --max-warnings 0 && npm run format:check",
     "check:history": "node --test scripts/check-history.mjs",
     "check:app": "node --test scripts/check-v06-p0.mjs",
-    "test": "npm run check:source && npm run check:history && npm run check:app && node --test scripts/chat-search.test.mjs"
+    "check:logic": "node --test scripts/chat-search.test.mjs scripts/logic-*.test.mjs",
+    "test": "npm run check:source && npm run check:history && npm run check:app && npm run check:logic"
   },
   "dependencies": {
     "react": "19.3.0",

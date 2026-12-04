@@ -170,7 +170,9 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     expect(button('session.tab.a.x')).toBeUndefined();
     await press('session.tabs.a');
     expect(button('session.tab.a.x').props.accessibilityLabel).toBe('同名标签');
-    expect(button('session.tab.a.x').props.accessibilityValue.text).toBe(t('paneCount', {count: 2}));
+    expect(button('session.tab.a.x').props.accessibilityValue.text).toBe(
+      t('paneCount', {count: 2}),
+    );
     expect(button('session.tab.a.y')).toBeDefined();
     expect(button('session.tab.b.x')).toBeUndefined();
     await press('session.tabs.b');
@@ -186,7 +188,8 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     await press('session.tab.a.x');
     expect(nav).not.toHaveBeenCalled();
     expect(rows()).toEqual(['A', '同名标签', 'one', 'three', '同名标签', 'B', '同名标签', 'Empty']);
-    const icon = (id) => screen.root.findAllByType(Row).find((row) => row.props.id === id).props.icon;
+    const icon = (id) =>
+      screen.root.findAllByType(Row).find((row) => row.props.id === id).props.icon;
     expect(icon('session.pane.a.three').props.agent).toBe('agy');
     expect(button('session.pane.a.three').props.accessibilityValue.text).toBe('Antigravity');
     expect(icon('session.tab.a.y').props.agent).toBe('claude');

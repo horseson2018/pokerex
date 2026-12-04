@@ -1,4 +1,4 @@
-import {localizeMessage, t, type MessageKey} from './i18n';
+import {localizeMessage, t, type MessageKey} from './i18n.ts';
 import type {DiagEntry, Pane, Session, TriageMeta} from './types';
 
 export function laterUntil(when: 'hour' | 'tonight' | 'tomorrow', now = Date.now()) {
@@ -96,7 +96,7 @@ export const formatDiagnostics = (log: DiagEntry[]) =>
   log
     .map((e) =>
       [
-        new Date(e.at).toISOString(),
+        Number.isNaN(new Date(e.at).getTime()) ? '-' : new Date(e.at).toISOString(),
         t(e.level === 'warn' ? 'diagnosticWarning' : 'diagnosticInfo'),
         e.device,
         formatDiagnosticEvent(e.event),

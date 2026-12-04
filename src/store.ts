@@ -11,6 +11,8 @@ import {
   type SystemLanguageSettings,
 } from './i18n';
 import {appendDiagnostic, beginStartup, readyStartup} from './triage';
+import {normalizeSnippets, type Snippet} from './snippets';
+import {normalizeLockSetting, type LockSetting} from './lockPolicy';
 import Native from '../specs/NativeFerry';
 import {
   emptyCatalog,
@@ -59,6 +61,8 @@ const parse = <T>(s: string): T => JSON.parse(s) as T;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 const languageKey = 'language.preference';
+const snippetsKey = 'snippets';
+const lockKey = 'appLock';
 configureSystemLanguage(() => {
   const manager = TurboModuleRegistry.get('SettingsManager') as {
     getConstants?: () => {settings?: SystemLanguageSettings};
@@ -85,6 +89,61 @@ class PhoneStore {
   }
   setLanguagePreference(preference: LanguagePreference) {
     return this.set(languageKey, preference, true);
+  }
+  get snippets(): Snippet[] {
+    const raw = this.get<unknown>(snippetsKey, undefined);
+    // Normalising on every read is cheap (≤ 50 rows) and shields the UI from old or corrupt rows.
+    if (raw !== this.snippetSource) {
+      this.snippetSource = raw;
+      this.snippetCache = normalizeSnippets(raw);
+    }
+    return this.snippetCache;
+  }
+  private snippetSource: unknown = undefined;
+  private snippetCache: Snippet[] = [];
+  saveSnippets(list: Snippet[]) {
+    if (list === this.snippets) return Promise.resolve();
+    return this.set(snippetsKey, list.length ? list : undefined, true);
+  }
+  get lockSetting(): LockSetting {
+    return normalizeLockSetting(this.get<unknown>(lockKey, undefined));
+  }
+  setLockSetting(setting: LockSetting) {
+    return this.set(lockKey, normalizeLockSetting(setting), true);
+  }
+  /**
+   * Whether the user has authenticated since the app last required it. Deliberately kept in
+   * memory only: a relaunch always starts locked when App Lock is on.
+   */
+  sessionUnlocked = false;
+  get locked() {
+    return this.initialized && this.lockSetting.enabled && !this.sessionUnlocked;
+  }
+  markUnlocked() {
+    if (this.sessionUnlocked) return;
+    this.sessionUnlocked = true;
+    this.changed();
+  }
+  requireUnlock() {
+    if (!this.sessionUnlocked) return;
+    this.sessionUnlocked = false;
+    this.changed();
+  }
+  zoomKey(mac: string, t: Pick<Target, 'session' | 'block'>) {
+    return key(mac, 'zoom', t.session, t.block);
+  }
+  zoomed(mac: string, t: Pick<Target, 'session' | 'block'>) {
+    return this.get<boolean>(this.zoomKey(mac, t), false) === true;
+  }
+  /** Maximizes or restores the pane inside its Rex tab on the Mac. */
+  async zoomPane(mac: string, t: Target, on: boolean, c?: Connection) {
+    const result = await this.rpc<{ok: boolean; on: boolean}>(mac, 'rexZoomPane', {...t, on}, c);
+    await this.set(this.zoomKey(mac, t), result?.on === true ? true : undefined);
+    return result?.on === true;
+  }
+  /** Brings the Mac Rex window to this pane's session. */
+  focusOnMac(mac: string, t: Target, c?: Connection) {
+    return this.rpc<{ok: boolean}>(mac, 'rexFocusMac', {...t}, c);
   }
   statusText(mac: string) {
     return localizeMessage(this.status.get(mac) || '');

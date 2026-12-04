@@ -85,6 +85,8 @@ import {BACK_SWIPE_EDGE, useReduceMotion, type SlideFrom} from './NavStack';
 import {insertPathMention, PaneDock} from './PaneDock';
 import {useTerminalViewport} from './useTerminalViewport';
 import {clampFontScale, pushLineHistory, TerminalControls} from './RexControls';
+import {SnippetSheet} from './SnippetSheet';
+import {insertIntoDraft, terminalDelivery, type Snippet, type SnippetMode} from './snippets';
 import {defaultCommands, QueuedBar, SlashMenu} from './SlashMenu';
 
 type Mode = '会话' | '终端';
@@ -369,6 +371,9 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     setHitCursor(0);
   }, [pane.id]);
   const [addingPane, setAddingPane] = useState(false);
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const terminalSnippetPending = useRef(false);
+  const [layoutBusy, setLayoutBusy] = useState(false);
   function selectPane(p: Pane, slideFrom?: SlideFrom) {
     setSwitcher(false);
     if (p.id !== pane.id) openPane(nav, mac, loc.session, p, undefined, true, slideFrom);
@@ -1146,6 +1151,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     text: string,
     attachments: PendingAttachment[],
     update: AttachmentUpdate,
+    enter = true,
   ) {
     if (!c || !screenReady) throw Error(translateText('terminalSyncPending'));
     const generation = inputEpoch.current;
@@ -1175,7 +1181,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       },
       valid,
     );
-    if (ids.length && !text.trim() && !pane.agent) return;
+    if (!enter || (ids.length && !text.trim() && !pane.agent)) return true;
     try {
       // Typing changes the PTY fingerprint. Enter must refer to the new frame.
       const updated = pane.manual
@@ -1184,11 +1190,54 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       if (updated && (!matching(t, updated) || !updated.frameID))
         throw Error(translateText('screenChanged'));
       await phone.sendKey(mac, t, c, {...args, key: 'enter', frameID: updated?.frameID}, valid);
+      return true;
     } catch {
-      phone.report(translateText('sentToTerminal'));
+      return false;
     }
   }
   const darkSurface = mode === '终端';
+  function recordTerminalHistory(entry: string) {
+    const currentHistory = phone.get<string[]>(ttyHistoryKey, []);
+    const updated = pushLineHistory(currentHistory, entry);
+    if (updated !== currentHistory) phone.set(ttyHistoryKey, updated).catch((e) => phone.report(e));
+  }
+  async function deliverSnippet(snippet: Snippet, delivery: SnippetMode): Promise<'pasted' | void> {
+    if (current.current === '终端') {
+      // The sheet can be dismissed or remounted while the terminal request is still in flight.
+      if (terminalSnippetPending.current) throw Error(translateText('snippetUnavailable'));
+      terminalSnippetPending.current = true;
+      try {
+        const {text, enter} = terminalDelivery({...snippet, mode: delivery});
+        if (!(await submitLine(text, [], () => {}, enter))) return 'pasted';
+        if (enter) recordTerminalHistory(text);
+      } finally {
+        terminalSnippetPending.current = false;
+      }
+      return;
+    }
+    if (delivery === 'insert') {
+      phone.edit(draftKey, insertIntoDraft(phone.draft(draftKey).text, snippet.text));
+      return;
+    }
+    const sent = await action('send', {text: snippet.text, turn: turn || ''});
+    if (!sent) throw Error(translateText('snippetUnavailable'));
+  }
+  async function layoutAction(run: () => Promise<unknown>) {
+    if (layoutBusy) return;
+    setLayoutBusy(true);
+    try {
+      await run();
+      haptic('success');
+    } catch (e) {
+      haptic('error');
+      if (alive.current) setError(err(e));
+    } finally {
+      if (alive.current) setLayoutBusy(false);
+    }
+  }
+  const zoomed = phone.zoomed(mac, t);
+  const snippetsEnabled =
+    mode === '终端' ? screenReady : chatReady && writable && !loc.request && !loc.event;
   const problem = localizeError(error || syncError);
   const status = !c?.ready
     ? translateText('reconnectingPausedBadge')
@@ -1248,6 +1297,28 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
         label: translateText('newPanel'),
         disabled: !c?.ready,
         onPress: () => setAddingPane(true),
+      },
+    );
+    items.push(
+      {
+        id: 'detail.snippets',
+        icon: 'text.append',
+        label: translateText('snippets'),
+        onPress: () => setSnippetsOpen(true),
+      },
+      {
+        id: 'detail.zoom',
+        icon: zoomed ? 'arrow.down.right.and.arrow.up.left' : 'arrow.up.left.and.arrow.down.right',
+        label: translateText(zoomed ? 'unzoomPane' : 'zoomPane'),
+        disabled: !c?.ready || layoutBusy,
+        onPress: () => layoutAction(() => phone.zoomPane(mac, t, !zoomed, c)),
+      },
+      {
+        id: 'detail.focusMac',
+        icon: 'desktopcomputer',
+        label: translateText('showOnMac'),
+        disabled: !c?.ready || layoutBusy,
+        onPress: () => layoutAction(() => phone.focusOnMac(mac, t, c)),
       },
     );
     if (problem) {
@@ -1809,7 +1880,10 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               inputEpoch.current++;
             }}
             ready={screenReady}
-            submit={submitLine}
+            submit={async (text, attachments, update) => {
+              if (!(await submitLine(text, attachments, update)))
+                phone.report(translateText('sentToTerminal'));
+            }}
             sendKey={(keyName) => sendKey({key: keyName})}
             ctrl={ctrl}
             toggleCtrl={() => {
@@ -1830,12 +1904,8 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               phone.set(fontScaleKey, clampFontScale(next), true).catch((e) => phone.report(e));
             }}
             history={ttyHistory}
-            onRecordHistory={(entry) => {
-              const currentHistory = phone.get<string[]>(ttyHistoryKey, []);
-              const updated = pushLineHistory(currentHistory, entry);
-              if (updated !== currentHistory)
-                phone.set(ttyHistoryKey, updated).catch((e) => phone.report(e));
-            }}
+            onRecordHistory={recordTerminalHistory}
+            openSnippets={!loc.event && !loc.request ? () => setSnippetsOpen(true) : undefined}
           />
         </Animated.View>
         {canSwitch && (
@@ -1868,6 +1938,14 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             if (sent) switchMode('会话');
             return sent;
           }}
+        />
+      )}
+      {focused && snippetsOpen && !loc.event && !loc.request && (
+        <SnippetSheet
+          context={mode === '终端' ? 'terminal' : 'chat'}
+          enabled={snippetsEnabled}
+          onClose={() => setSnippetsOpen(false)}
+          onUse={deliverSnippet}
         />
       )}
       <ImageViewer mac={mac} media={viewingMedia} onClose={() => setViewingMedia(undefined)} />

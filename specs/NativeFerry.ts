@@ -23,6 +23,11 @@ export interface Spec extends TurboModule {
   cacheMedia(id: string, mime: string, base64: string): Promise<string>;
   shareMedia(filePath: string): Promise<boolean>;
   saveToPhotos(filePath: string): Promise<boolean>;
+  // Device-owner authentication for App Lock. Both resolve to a status word, never a message:
+  // biometry → faceID | touchID | opticID | passcode | none
+  // authenticate → success | cancel | fallback | lockout | unavailable | failed
+  biometry(): Promise<string>;
+  authenticate(reason: string): Promise<string>;
   copy(text: string): void;
   uuid(): string;
 }

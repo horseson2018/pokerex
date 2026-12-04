@@ -16,10 +16,23 @@ export function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Lowercase without changing UTF-16 offsets. A few characters (e.g. "İ") grow when
+// lowercased, which would shift every later match index away from the source text.
+function fold(value: string) {
+  const lower = value.toLowerCase();
+  if (lower.length === value.length) return lower;
+  let out = '';
+  for (const char of value) {
+    const folded = char.toLowerCase();
+    out += folded.length === char.length ? folded : char;
+  }
+  return out;
+}
+
 export function splitMarks(text: string, query: string): {text: string; mark: boolean}[] {
-  const needle = query.trim().toLowerCase();
+  const needle = fold(query.trim());
   if (!needle || !text) return [{text, mark: false}];
-  const lower = text.toLowerCase();
+  const lower = fold(text);
   let at = lower.indexOf(needle);
   if (at < 0) return [{text, mark: false}];
   const parts: {text: string; mark: boolean}[] = [];
@@ -37,7 +50,7 @@ export function splitMarks(text: string, query: string): {text: string; mark: bo
 
 function collect(turn: string, anchor: string, text: string, lowerNeedle: string, hits: ChatHit[]) {
   if (!text) return;
-  const lower = text.toLowerCase();
+  const lower = fold(text);
   const step = lowerNeedle.length;
   let at = lower.indexOf(lowerNeedle);
   while (at >= 0) {
@@ -63,7 +76,7 @@ export function findChatHits(
   query: string,
   formatError?: (raw: string) => string,
 ): ChatHit[] {
-  const needle = query.trim().toLowerCase();
+  const needle = fold(query.trim());
   if (!needle) return [];
   const hits: ChatHit[] = [];
   for (const turn of turns) {
@@ -81,9 +94,9 @@ export function findChatHits(
 }
 
 export function clampHit(index: number, count: number) {
-  if (count <= 0) return 0;
-  const mod = index % count;
-  return mod < 0 ? mod + count : mod;
+  if (count <= 0 || !Number.isFinite(index)) return 0;
+  const mod = Math.trunc(index) % count;
+  return mod < 0 ? mod + count : Math.abs(mod);
 }
 
 export function hitInItem(anchor: string | undefined, itemID: string) {

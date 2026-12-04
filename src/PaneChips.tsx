@@ -22,6 +22,13 @@ type Frame = {x: number; width: number};
 const SLIDE_DURATION = 320;
 const SLIDE_EASING = Easing.bezier(0.32, 0.72, 0, 1);
 
+// Switching to a sibling pane mounts a fresh strip on the incoming page. Keep
+// the last layout per session so that strip can start where the previous one
+// left off and slide the capsule to the new chip instead of jumping.
+type Memory = {owner: number; selected: string; frames: Record<string, Frame>; scrollX: number};
+const memory = new Map<string, Memory>();
+let mounts = 0;
+
 export function PaneChips({
   mac,
   session,
@@ -45,22 +52,47 @@ export function PaneChips({
   const selectedFill = palette.dark ? palette.fill : palette.primaryBg;
   const selectedInk = palette.dark ? palette.ink : palette.primaryFg;
   const reduced = useReduceMotion();
+  const contextKey = `${mac}\0${session}`;
+  const [owner] = useState(() => ++mounts);
+  const [remembered] = useState(() => {
+    const last = memory.get(contextKey);
+    const from = last && last.selected !== selected ? last.frames[last.selected] : undefined;
+    return last && from ? {...last, from} : undefined;
+  });
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const viewport = useRef(0);
-  const didInitialReveal = useRef(false);
-  const lastScrolledFrameRef = useRef<{id: string; x: number; width: number} | null>(null);
+  const didInitialReveal = useRef(!!remembered);
+  const lastScrolledFrameRef = useRef<{id: string; x: number; width: number} | null>(
+    remembered ? {id: remembered.selected, ...remembered.from} : null,
+  );
+  const scrollX = useRef(remembered?.scrollX ?? 0);
 
-  const framesRef = useRef<Record<string, Frame>>({});
+  const framesRef = useRef<Record<string, Frame>>(remembered ? {...remembered.frames} : {});
   const [layoutVersion, setLayoutVersion] = useState(0);
-  const [indicatorMounted, setIndicatorMounted] = useState(false);
+  const [indicatorMounted, setIndicatorMounted] = useState(!!remembered);
 
-  const tx = useRef(new Animated.Value(0)).current;
-  const indicatorWidth = useRef(new Animated.Value(0)).current;
+  const tx = useRef(new Animated.Value(remembered?.from.x ?? 0)).current;
+  const indicatorWidth = useRef(new Animated.Value(remembered?.from.width ?? 0)).current;
 
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
-  const hasPositionedRef = useRef(false);
-  const prevSelectedRef = useRef(selected);
-  const lastTargetRef = useRef<{id: string; x: number; width: number} | null>(null);
+  const hasPositionedRef = useRef(!!remembered);
+  const prevSelectedRef = useRef(remembered?.selected ?? selected);
+  const lastTargetRef = useRef<{id: string; x: number; width: number} | null>(
+    remembered ? {id: remembered.selected, ...remembered.from} : null,
+  );
+  const remember = useCallback(() => {
+    const last = memory.get(contextKey);
+    // The outgoing page's strip stays mounted during the swap; only the most
+    // recently mounted strip records the layout.
+    if (last && last.owner > owner) return;
+    memory.set(contextKey, {
+      owner,
+      selected,
+      frames: {...framesRef.current},
+      scrollX: scrollX.current,
+    });
+  }, [contextKey, owner, selected]);
+  useEffect(remember, [remember, layoutVersion]);
 
   const stopCapsuleAnimation = useCallback(() => {
     animRef.current?.stop();
@@ -71,7 +103,6 @@ export function PaneChips({
 
   useEffect(() => stopCapsuleAnimation, [stopCapsuleAnimation]);
 
-  const contextKey = `${mac}\0${session}`;
   const prevContextRef = useRef(contextKey);
   useLayoutEffect(() => {
     if (prevContextRef.current === contextKey) return;
@@ -203,6 +234,13 @@ export function PaneChips({
       horizontal
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
+      contentOffset={remembered ? {x: remembered.scrollX, y: 0} : undefined}
+      scrollEventThrottle={32}
+      onScroll={(e) => {
+        scrollX.current = e.nativeEvent.contentOffset.x;
+        const last = memory.get(contextKey);
+        if (last?.owner === owner) last.scrollX = scrollX.current;
+      }}
       style={styles.strip}
       contentContainerStyle={styles.track}
       onLayout={(e) => {

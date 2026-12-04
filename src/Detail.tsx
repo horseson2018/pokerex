@@ -81,6 +81,7 @@ import {agentLabel, antigravityLabel, paneRowIcon} from './AgentLogo';
 import {AgentLink} from './AgentLink';
 import {DetailSwitch} from './DetailSwitch';
 import {BACK_SWIPE_EDGE, useReduceMotion, type SlideFrom} from './NavStack';
+import {SwapChrome, SwapSlide, usePageSwap} from './PageSwap';
 
 import {insertPathMention, PaneDock} from './PaneDock';
 import {useTerminalViewport} from './useTerminalViewport';
@@ -115,7 +116,7 @@ export function DetailPage({loc, nav, header, focused}: DetailProps) {
   const p = phone.pane(loc);
   if (!p)
     return (
-      <>
+      <View style={[s.grow, {backgroundColor: palette.bg}]}>
         {header()}
         <View style={s.center}>
           <Text style={[s.section, {color: palette.ink}]}>{translateText('paneClosed')}</Text>
@@ -124,7 +125,7 @@ export function DetailPage({loc, nav, header, focused}: DetailProps) {
             onPress={() => nav({page: 'list', mac: loc.mac})}
           />
         </View>
-      </>
+      </View>
     );
   if (
     (loc.run && loc.run !== p.run) ||
@@ -132,7 +133,7 @@ export function DetailPage({loc, nav, header, focused}: DetailProps) {
     (loc.stamp && loc.stamp !== p.stamp)
   )
     return (
-      <>
+      <View style={[s.grow, {backgroundColor: palette.bg}]}>
         {header()}
         <View style={s.center}>
           <Text style={[s.section, {color: palette.ink}]}>{translateText('originalRunEnded')}</Text>
@@ -141,7 +142,7 @@ export function DetailPage({loc, nav, header, focused}: DetailProps) {
             onPress={() => nav({page: 'panes', mac: loc.mac, session: loc.session})}
           />
         </View>
-      </>
+      </View>
     );
   return (
     <PaneDetail
@@ -369,6 +370,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     setHitCursor(0);
   }, [pane.id]);
   const [addingPane, setAddingPane] = useState(false);
+  const swap = usePageSwap();
   function selectPane(p: Pane, slideFrom?: SlideFrom) {
     setSwitcher(false);
     if (p.id !== pane.id) openPane(nav, mac, loc.session, p, undefined, true, slideFrom);
@@ -1266,143 +1268,150 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       items,
     });
   }
+  const pageBg = darkSurface ? palette.terminalBg : palette.canvas;
+  // While this page slides in over a sibling, only the opaque chrome and the
+  // sliding content cover the outgoing page; see PageSwap.
+  const swappingIn = swap?.role === 'incoming';
+  const chatTimeline = !!loc.request || !unlinked || pty;
   return (
-    <View style={[s.grow, {backgroundColor: darkSurface ? palette.terminalBg : palette.canvas}]}>
-      {header({
-        darkSurface,
-        right:
-          !loc.event && !loc.request ? (
-            <IconButton
-              id="detail.menu"
-              icon="ellipsis"
-              size={36}
-              label={translateText('moreActions')}
+    <View style={[s.grow, {backgroundColor: swappingIn ? 'transparent' : pageBg}]}>
+      <SwapChrome style={{backgroundColor: pageBg}}>
+        {header({
+          darkSurface,
+          right:
+            !loc.event && !loc.request ? (
+              <IconButton
+                id="detail.menu"
+                icon="ellipsis"
+                size={36}
+                label={translateText('moreActions')}
+                darkSurface={darkSurface}
+                primary={showChatSearch}
+                onPress={openActions}
+              />
+            ) : undefined,
+        })}
+        {multiple && (
+          <View style={{paddingHorizontal: 14, paddingBottom: 3}}>
+            <PaneChips
+              mac={mac}
+              session={loc.session}
+              selected={pane.id}
               darkSurface={darkSurface}
-              primary={showChatSearch}
-              onPress={openActions}
+              choices={sameTab.map((p) => ({id: p.id, label: p.name, panes: [p]}))}
+              onLongPress={(block, event) => {
+                const target = sameTab.find((v) => v.id === block);
+                if (target)
+                  confirmDeletePane(
+                    mac,
+                    loc.session,
+                    target,
+                    () => {
+                      if (!alive.current || target.id !== pane.id) return;
+                      const updated = phone.session(mac, loc.session)?.blocks ?? [];
+                      const sibling = updated.find(
+                        (v) => v.window === pane.window && v.id !== target.id,
+                      );
+                      if (sibling) selectPane(sibling);
+                      else nav({page: 'panes', mac, session: loc.session}, true);
+                    },
+                    anchorFromEvent(event),
+                  );
+              }}
+              select={(block) => {
+                const p = sameTab.find((v) => v.id === block);
+                if (p) selectPane(p);
+              }}
             />
-          ) : undefined,
-      })}
-      {multiple && (
-        <View style={{paddingHorizontal: 14, paddingBottom: 3}}>
-          <PaneChips
-            mac={mac}
-            session={loc.session}
-            selected={pane.id}
-            darkSurface={darkSurface}
-            choices={sameTab.map((p) => ({id: p.id, label: p.name, panes: [p]}))}
-            onLongPress={(block, event) => {
-              const target = sameTab.find((v) => v.id === block);
-              if (target)
-                confirmDeletePane(
-                  mac,
-                  loc.session,
-                  target,
-                  () => {
-                    if (!alive.current || target.id !== pane.id) return;
-                    const updated = phone.session(mac, loc.session)?.blocks ?? [];
-                    const sibling = updated.find(
-                      (v) => v.window === pane.window && v.id !== target.id,
-                    );
-                    if (sibling) selectPane(sibling);
-                    else nav({page: 'panes', mac, session: loc.session}, true);
-                  },
-                  anchorFromEvent(event),
-                );
-            }}
-            select={(block) => {
-              const p = sameTab.find((v) => v.id === block);
-              if (p) selectPane(p);
-            }}
-          />
-        </View>
-      )}
-      {renderChatSearch && (
-        <Animated.View
-          pointerEvents={showChatSearch ? 'auto' : 'none'}
-          accessibilityElementsHidden={!showChatSearch}
-          importantForAccessibility={showChatSearch ? 'auto' : 'no-hide-descendants'}
-          style={[
-            styles.searchBarWrap,
-            {
-              maxHeight: searchAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0, 58],
-              }),
-            },
-          ]}
-        >
+          </View>
+        )}
+        {renderChatSearch && (
           <Animated.View
+            pointerEvents={showChatSearch ? 'auto' : 'none'}
+            accessibilityElementsHidden={!showChatSearch}
+            importantForAccessibility={showChatSearch ? 'auto' : 'no-hide-descendants'}
             style={[
-              styles.searchBar,
+              styles.searchBarWrap,
               {
-                opacity: searchAnim,
-                transform: [
-                  {
-                    translateY: searchAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [-8, 0],
-                    }),
-                  },
-                ],
+                maxHeight: searchAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, 58],
+                }),
               },
             ]}
           >
-            <View style={s.grow}>
-              <Field
-                testID="chat.search.field"
-                icon="magnifyingglass"
-                autoFocus={showChatSearch}
-                returnKeyType="search"
-                placeholder={translateText('searchChat')}
-                value={chatQuery}
-                onChangeText={(text) => {
-                  setChatQuery(text);
-                  setHitCursor(0);
-                }}
-                onClear={
-                  chatQuery
-                    ? () => {
-                        setChatQuery('');
-                        setHitCursor(0);
-                      }
-                    : undefined
-                }
-                onSubmitEditing={() => chatHits.length > 0 && setHitCursor((index) => index + 1)}
-              />
-            </View>
-            <Text
-              testID="chat.search.count"
-              style={[styles.searchCount, {color: palette.secondary}]}
+            <Animated.View
+              style={[
+                styles.searchBar,
+                {
+                  opacity: searchAnim,
+                  transform: [
+                    {
+                      translateY: searchAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [-8, 0],
+                      }),
+                    },
+                  ],
+                },
+              ]}
             >
-              {chatQuery.trim()
-                ? chatHits.length
-                  ? translateText('chatMatchPosition', {
-                      current: clampHit(hitCursor, chatHits.length) + 1,
-                      total: chatHits.length,
-                    })
-                  : translateText('noChatMatches')
-                : ''}
-            </Text>
-            <IconButton
-              id="chat.search.prev"
-              icon="chevron.up"
-              size={32}
-              label={translateText('previousMatch')}
-              disabled={!chatHits.length}
-              onPress={() => setHitCursor((index) => index - 1)}
-            />
-            <IconButton
-              id="chat.search.next"
-              icon="chevron.down"
-              size={32}
-              label={translateText('nextMatch')}
-              disabled={!chatHits.length}
-              onPress={() => setHitCursor((index) => index + 1)}
-            />
+              <View style={s.grow}>
+                <Field
+                  testID="chat.search.field"
+                  icon="magnifyingglass"
+                  autoFocus={showChatSearch}
+                  returnKeyType="search"
+                  placeholder={translateText('searchChat')}
+                  value={chatQuery}
+                  onChangeText={(text) => {
+                    setChatQuery(text);
+                    setHitCursor(0);
+                  }}
+                  onClear={
+                    chatQuery
+                      ? () => {
+                          setChatQuery('');
+                          setHitCursor(0);
+                        }
+                      : undefined
+                  }
+                  onSubmitEditing={() => chatHits.length > 0 && setHitCursor((index) => index + 1)}
+                />
+              </View>
+              <Text
+                testID="chat.search.count"
+                style={[styles.searchCount, {color: palette.secondary}]}
+              >
+                {chatQuery.trim()
+                  ? chatHits.length
+                    ? translateText('chatMatchPosition', {
+                        current: clampHit(hitCursor, chatHits.length) + 1,
+                        total: chatHits.length,
+                      })
+                    : translateText('noChatMatches')
+                  : ''}
+              </Text>
+              <IconButton
+                id="chat.search.prev"
+                icon="chevron.up"
+                size={32}
+                label={translateText('previousMatch')}
+                disabled={!chatHits.length}
+                onPress={() => setHitCursor((index) => index - 1)}
+              />
+              <IconButton
+                id="chat.search.next"
+                icon="chevron.down"
+                size={32}
+                label={translateText('nextMatch')}
+                disabled={!chatHits.length}
+                onPress={() => setHitCursor((index) => index + 1)}
+              />
+            </Animated.View>
           </Animated.View>
-        </Animated.View>
-      )}
+        )}
+      </SwapChrome>
       {focused && addingPane && !loc.event && !loc.request && (
         <NewPaneSheet
           mac={mac}
@@ -1470,7 +1479,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
         </Sheet>
       )}
       {unlinked && (mode === '会话' || showAgentLink) && (
-        <View style={styles.unlinkedBanner}>
+        <SwapChrome style={[styles.unlinkedBanner, {backgroundColor: pageBg}]}>
           <Text
             testID="chat.unlinked"
             style={[styles.hint, {color: darkSurface ? palette.terminalInk : palette.secondary}]}
@@ -1482,7 +1491,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               : translateText('linkHistoryOrTerminal')}
           </Text>
           {showAgentLink && <AgentLink loc={loc} pane={pane} nav={nav} />}
-        </View>
+        </SwapChrome>
       )}
       <View testID="pane.content" style={[s.grow, {overflow: 'hidden'}]} {...paneSwipe}>
         {canSwitch && (
@@ -1498,96 +1507,100 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                   {translateX: transition.interpolate({inputRange: [0, 1], outputRange: [0, -18]})},
                   {scale: transition.interpolate({inputRange: [0, 1], outputRange: [1, 0.985]})},
                 ],
-                backgroundColor: palette.chatCanvas,
+                backgroundColor: swappingIn ? 'transparent' : palette.chatCanvas,
                 paddingTop: loc.request ? viewInset : 0,
               },
             ]}
           >
-            {loc.request && (
-              <View style={styles.request}>
-                {approvalCards?.length ? (
-                  approvalCards
-                ) : (
-                  <Text style={[s.label, {color: palette.ink}]}>
-                    {translateText('originalRequestClosed')}
-                  </Text>
-                )}
-              </View>
-            )}
-            {(!unlinked || pty) && (
-              <MessageActions.Provider value={messageActions}>
-                <Timeline
-                  mac={mac}
-                  topInset={loc.request ? 0 : viewInset}
-                  storageKey={readingKey(mac, t, 'chat')}
-                  turns={displayed}
-                  activity={
-                    streaming
-                      ? streaming.id + '/' + streaming.text.length
-                      : localMessages.at(-1)?.id || ''
-                  }
-                  enteringReply={enteringReply}
-                  focusTurn={chatHit?.turn}
-                  focusKey={chatHit ? chatHit.anchor + ':' + chatHit.start : ''}
-                  searching={showChatSearch}
-                  query={showChatSearch ? chatQuery : ''}
-                  activeAnchor={chatHit?.anchor}
-                  pending={{
-                    messages: localMessages,
-                    render: (message, position) => (
-                      <LocalBubble
-                        message={message}
-                        position={position}
-                        mac={mac}
-                        enabled={sendEnabled}
-                        retry={() => retryMessage(message)}
-                        restore={() => restoreMessage(message)}
+            <SwapSlide style={{flex: chatTimeline ? 1 : 0, backgroundColor: palette.chatCanvas}}>
+              {loc.request && (
+                <View style={styles.request}>
+                  {approvalCards?.length ? (
+                    approvalCards
+                  ) : (
+                    <Text style={[s.label, {color: palette.ink}]}>
+                      {translateText('originalRequestClosed')}
+                    </Text>
+                  )}
+                </View>
+              )}
+              {(!unlinked || pty) && (
+                <MessageActions.Provider value={messageActions}>
+                  <Timeline
+                    mac={mac}
+                    topInset={loc.request ? 0 : viewInset}
+                    storageKey={readingKey(mac, t, 'chat')}
+                    turns={displayed}
+                    activity={
+                      streaming
+                        ? streaming.id + '/' + streaming.text.length
+                        : localMessages.at(-1)?.id || ''
+                    }
+                    enteringReply={enteringReply}
+                    focusTurn={chatHit?.turn}
+                    focusKey={chatHit ? chatHit.anchor + ':' + chatHit.start : ''}
+                    searching={showChatSearch}
+                    query={showChatSearch ? chatQuery : ''}
+                    activeAnchor={chatHit?.anchor}
+                    pending={{
+                      messages: localMessages,
+                      render: (message, position) => (
+                        <LocalBubble
+                          message={message}
+                          position={position}
+                          mac={mac}
+                          enabled={sendEnabled}
+                          retry={() => retryMessage(message)}
+                          restore={() => restoreMessage(message)}
+                        />
+                      ),
+                    }}
+                    older={older}
+                    loadingOlder={loadingOlderState}
+                    focused={focused && mode === '会话'}
+                    canLoad={
+                      (pane.mode === 'live' || !!pane.manual) && !end && displayed.length > 0
+                    }
+                    requests={
+                      !loc.request && (!!approvalCards?.length || (pty && !!prompt)) ? (
+                        <>
+                          {approvalCards}
+                          {pty && prompt && (
+                            <RequestCard
+                              key={prompt.id}
+                              request={prompt}
+                              enabled={chatReady && prompt.frameID === frameID.current}
+                              answer={(args) => action('answer', args)}
+                              terminal={() => switchMode('终端')}
+                            />
+                          )}
+                        </>
+                      ) : undefined
+                    }
+                  >
+                    {streaming && (
+                      <StreamReply
+                        key={replyKey(streaming)}
+                        text={streaming.text}
+                        enter={
+                          enteringReply != null && replyKey(enteringReply) === replyKey(streaming)
+                        }
                       />
-                    ),
-                  }}
-                  older={older}
-                  loadingOlder={loadingOlderState}
-                  focused={focused && mode === '会话'}
-                  canLoad={(pane.mode === 'live' || !!pane.manual) && !end && displayed.length > 0}
-                  requests={
-                    !loc.request && (!!approvalCards?.length || (pty && !!prompt)) ? (
-                      <>
-                        {approvalCards}
-                        {pty && prompt && (
-                          <RequestCard
-                            key={prompt.id}
-                            request={prompt}
-                            enabled={chatReady && prompt.frameID === frameID.current}
-                            answer={(args) => action('answer', args)}
-                            terminal={() => switchMode('终端')}
-                          />
-                        )}
-                      </>
-                    ) : undefined
-                  }
-                >
-                  {streaming && (
-                    <StreamReply
-                      key={replyKey(streaming)}
-                      text={streaming.text}
-                      enter={
-                        enteringReply != null && replyKey(enteringReply) === replyKey(streaming)
-                      }
-                    />
-                  )}
-                  {focused && mode === '会话' && c?.ready && replyPending && (
-                    <ThinkingIndicator
-                      since={
-                        localMessages.find((m) => m.status === 'sending' || m.status === 'sent')
-                          ?.at ?? echo?.at
-                      }
-                    />
-                  )}
-                </Timeline>
-              </MessageActions.Provider>
-            )}
+                    )}
+                    {focused && mode === '会话' && c?.ready && replyPending && (
+                      <ThinkingIndicator
+                        since={
+                          localMessages.find((m) => m.status === 'sending' || m.status === 'sent')
+                            ?.at ?? echo?.at
+                        }
+                      />
+                    )}
+                  </Timeline>
+                </MessageActions.Provider>
+              )}
+            </SwapSlide>
             {writable && !loc.request && !loc.event && (
-              <View
+              <SwapChrome
                 onTouchStart={(event) => event.stopPropagation()}
                 style={{
                   paddingHorizontal: 10,
@@ -1730,7 +1743,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                     </View>
                   </View>
                 </View>
-              </View>
+              </SwapChrome>
             )}
           </Animated.View>
         )}
@@ -1746,106 +1759,109 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                 {translateX: transition.interpolate({inputRange: [0, 1], outputRange: [18, 0]})},
                 {scale: transition.interpolate({inputRange: [0, 1], outputRange: [0.985, 1]})},
               ],
-              backgroundColor: palette.terminalBg,
-              paddingTop: viewInset,
+              backgroundColor: swappingIn ? 'transparent' : palette.terminalBg,
             },
           ]}
         >
-          <FerryGrid
-            style={s.grow}
-            onTouchStart={
-              widthMode === 'original' || widthMode === 'fit'
-                ? (event) => event.stopPropagation()
-                : undefined
-            }
-            target={id}
-            initialX={gridPosition.x}
-            initialY={gridPosition.y}
-            onViewport={({nativeEvent}) => {
-              if (nativeEvent.owner === id) setGeometry(nativeEvent);
-            }}
-            onPosition={({nativeEvent: {owner, x, y}}) => {
-              if (owner === id) phone.saveReading(mac, gridKey, {x, y});
-            }}
-            widthMode={widthMode}
-            fontScale={fontScale}
-            snapshot={snapshotForGrid}
-            inputLabel={translateText('terminalInput')}
-            screenLabel={translateText('terminalScreen')}
-            keyboardActive={!line && keyboard && screenReady}
-            onImageTap={({nativeEvent}) => {
-              if (nativeEvent.owner !== id) return;
-              const hit = screenImages.find((img) => img.mediaId === nativeEvent.mediaId);
-              if (hit) {
-                setViewingMedia({
-                  id: hit.mediaId,
-                  name: hit.name,
-                  mime: hit.mime,
-                  width: hit.width,
-                  height: hit.height,
-                });
+          <SwapSlide style={[s.grow, {paddingTop: viewInset, backgroundColor: palette.terminalBg}]}>
+            <FerryGrid
+              style={s.grow}
+              onTouchStart={
+                widthMode === 'original' || widthMode === 'fit'
+                  ? (event) => event.stopPropagation()
+                  : undefined
               }
-            }}
-            onInputTap={({nativeEvent}) => {
-              if (nativeEvent.owner !== id || current.current !== '终端' || !writeReady('screen'))
-                return;
-              focusViewport(gridSize);
-              if (line) lineInput.current?.focus();
-              else setKeyboard(true);
-            }}
-            onInputBlur={({nativeEvent}) => {
-              if (nativeEvent.owner === id) setKeyboard(false);
-            }}
-            onCommit={(ev) => commit(ev.nativeEvent.text)}
-          />
-          <TerminalControls
-            inputRef={lineInput}
-            agent={!!pane.agent}
-            line={line}
-            setLine={(v) => {
-              setLine(v);
-              setKeyboard(false);
-              setCtrl(false);
-              inputEpoch.current++;
-            }}
-            ready={screenReady}
-            submit={submitLine}
-            sendKey={(keyName) => sendKey({key: keyName})}
-            ctrl={ctrl}
-            toggleCtrl={() => {
-              setCtrl(!ctrl);
-              setKeyboard(true);
-            }}
-            keyboard={keyboard}
-            toggleKeyboard={() => {
-              if (!keyboard) focusViewport(gridSize);
-              setKeyboard(!keyboard);
-            }}
-            widthMode={widthMode}
-            altScreen={gridSize.alt}
-            followingScreen={followingScreen}
-            cycleWidthMode={cycleWidthMode}
-            fontScale={fontScale}
-            onChangeFontScale={(next) => {
-              phone.set(fontScaleKey, clampFontScale(next), true).catch((e) => phone.report(e));
-            }}
-            history={ttyHistory}
-            onRecordHistory={(entry) => {
-              const currentHistory = phone.get<string[]>(ttyHistoryKey, []);
-              const updated = pushLineHistory(currentHistory, entry);
-              if (updated !== currentHistory)
-                phone.set(ttyHistoryKey, updated).catch((e) => phone.report(e));
-            }}
-          />
+              target={id}
+              initialX={gridPosition.x}
+              initialY={gridPosition.y}
+              onViewport={({nativeEvent}) => {
+                if (nativeEvent.owner === id) setGeometry(nativeEvent);
+              }}
+              onPosition={({nativeEvent: {owner, x, y}}) => {
+                if (owner === id) phone.saveReading(mac, gridKey, {x, y});
+              }}
+              widthMode={widthMode}
+              fontScale={fontScale}
+              snapshot={snapshotForGrid}
+              inputLabel={translateText('terminalInput')}
+              screenLabel={translateText('terminalScreen')}
+              keyboardActive={!line && keyboard && screenReady}
+              onImageTap={({nativeEvent}) => {
+                if (nativeEvent.owner !== id) return;
+                const hit = screenImages.find((img) => img.mediaId === nativeEvent.mediaId);
+                if (hit) {
+                  setViewingMedia({
+                    id: hit.mediaId,
+                    name: hit.name,
+                    mime: hit.mime,
+                    width: hit.width,
+                    height: hit.height,
+                  });
+                }
+              }}
+              onInputTap={({nativeEvent}) => {
+                if (nativeEvent.owner !== id || current.current !== '终端' || !writeReady('screen'))
+                  return;
+                focusViewport(gridSize);
+                if (line) lineInput.current?.focus();
+                else setKeyboard(true);
+              }}
+              onInputBlur={({nativeEvent}) => {
+                if (nativeEvent.owner === id) setKeyboard(false);
+              }}
+              onCommit={(ev) => commit(ev.nativeEvent.text)}
+            />
+          </SwapSlide>
+          <SwapChrome>
+            <TerminalControls
+              inputRef={lineInput}
+              agent={!!pane.agent}
+              line={line}
+              setLine={(v) => {
+                setLine(v);
+                setKeyboard(false);
+                setCtrl(false);
+                inputEpoch.current++;
+              }}
+              ready={screenReady}
+              submit={submitLine}
+              sendKey={(keyName) => sendKey({key: keyName})}
+              ctrl={ctrl}
+              toggleCtrl={() => {
+                setCtrl(!ctrl);
+                setKeyboard(true);
+              }}
+              keyboard={keyboard}
+              toggleKeyboard={() => {
+                if (!keyboard) focusViewport(gridSize);
+                setKeyboard(!keyboard);
+              }}
+              widthMode={widthMode}
+              altScreen={gridSize.alt}
+              followingScreen={followingScreen}
+              cycleWidthMode={cycleWidthMode}
+              fontScale={fontScale}
+              onChangeFontScale={(next) => {
+                phone.set(fontScaleKey, clampFontScale(next), true).catch((e) => phone.report(e));
+              }}
+              history={ttyHistory}
+              onRecordHistory={(entry) => {
+                const currentHistory = phone.get<string[]>(ttyHistoryKey, []);
+                const updated = pushLineHistory(currentHistory, entry);
+                if (updated !== currentHistory)
+                  phone.set(ttyHistoryKey, updated).catch((e) => phone.report(e));
+              }}
+            />
+          </SwapChrome>
         </Animated.View>
         {canSwitch && (
-          <View style={styles.floatingSwitch} pointerEvents="box-none">
+          <SwapChrome style={styles.floatingSwitch} pointerEvents="box-none">
             <DetailSwitch
               chat={mode === '会话'}
               darkSurface={darkSurface}
               toggle={() => switchMode(current.current === '会话' ? '终端' : '会话')}
             />
-          </View>
+          </SwapChrome>
         )}
       </View>
       {dockOpen && (

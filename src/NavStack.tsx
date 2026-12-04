@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import {haptic, useTheme} from './theme';
+import {PageSwapProvider, type PageSwap} from './PageSwap';
 
 type NavStackProps<T> = {
   stack: T[];
@@ -69,7 +70,7 @@ function Layer({
   position,
   active,
   interactive,
-  offset = 0,
+  transparent = false,
   children,
 }: {
   index: number;
@@ -77,7 +78,7 @@ function Layer({
   position: Animated.Value;
   active: boolean;
   interactive: boolean;
-  offset?: number | Animated.AnimatedInterpolation<number>;
+  transparent?: boolean;
   children: React.ReactNode;
 }) {
   const {palette} = useTheme();
@@ -104,8 +105,8 @@ function Layer({
       style={[
         StyleSheet.absoluteFill,
         {
-          backgroundColor: palette.bg,
-          transform: [{translateX: motion.translateX}, {translateX: offset}],
+          backgroundColor: transparent ? 'transparent' : palette.bg,
+          transform: [{translateX: motion.translateX}],
         },
       ]}
     >
@@ -288,6 +289,11 @@ export function NavStack<T>({
         const key = keyExtractor(item, i);
         const active = i === index && key === topKey;
         const incoming = active && replacement;
+        // A sibling replacement keeps both pages in place: only the regions a
+        // page marks with <SwapSlide> move, the rest swaps instantly.
+        const incomingSwap: PageSwap | null = incoming
+          ? {role: 'incoming', offset: pendingReplacement ? displacement : incomingOffset}
+          : null;
         const current = (
           <Layer
             key={key}
@@ -296,14 +302,20 @@ export function NavStack<T>({
             position={position}
             active={active}
             interactive={active && !incoming && i === pages.length - 1}
-            offset={incoming ? (pendingReplacement ? displacement : incomingOffset) : 0}
+            transparent={!!incoming}
           >
-            <React.Activity mode={i >= index - 1 ? 'visible' : 'hidden'}>
-              {renderItem(item, i, active)}
-            </React.Activity>
+            <PageSwapProvider value={incomingSwap}>
+              <React.Activity mode={i >= index - 1 ? 'visible' : 'hidden'}>
+                {renderItem(item, i, active)}
+              </React.Activity>
+            </PageSwapProvider>
           </Layer>
         );
         if (!incoming) return current;
+        const outgoingSwap: PageSwap = {
+          role: 'outgoing',
+          offset: pendingReplacement ? 0 : outgoingOffset,
+        };
         return [
           <Layer
             key={keyExtractor(incoming.outgoing, i)}
@@ -312,11 +324,12 @@ export function NavStack<T>({
             position={position}
             active={false}
             interactive={false}
-            offset={pendingReplacement ? 0 : outgoingOffset}
           >
-            <React.Activity mode="visible">
-              {renderItem(incoming.outgoing, i, false)}
-            </React.Activity>
+            <PageSwapProvider value={outgoingSwap}>
+              <React.Activity mode="visible">
+                {renderItem(incoming.outgoing, i, false)}
+              </React.Activity>
+            </PageSwapProvider>
           </Layer>,
           current,
         ];

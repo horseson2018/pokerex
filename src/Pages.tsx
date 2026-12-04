@@ -928,7 +928,7 @@ function SessionTabs({
             <SymbolIcon name="chevron.right" size={14} color={palette.secondary} />
           </Animated.View>
         </Pressable>
-        <View style={s.grow}>{children}</View>
+        <View style={[s.grow, {minWidth: 0}]}>{children}</View>
       </View>
       {mounted && (
         <Animated.View

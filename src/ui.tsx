@@ -398,11 +398,23 @@ export function Row({
           <SymbolIcon name={icon} color={palette.ink} />
         </View>
       )}
-      <View style={s.grow}>
+      <View style={[s.grow, styles.rowBody]}>
         <View style={styles.titleLine}>
-          <Text style={[s.label, {color: palette.ink, flexShrink: 1}]}>{title}</Text>
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={[s.label, {color: palette.ink, flexShrink: 1}]}
+          >
+            {title}
+          </Text>
           {!!tag && (
-            <Text style={[styles.pill, {color: palette.secondary, backgroundColor: palette.fill}]}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.pill,
+                {color: palette.secondary, backgroundColor: palette.fill, flexShrink: 0},
+              ]}
+            >
               {tag}
             </Text>
           )}
@@ -585,8 +597,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  rowBody: {minWidth: 0},
   rowIcon: {width: 32, height: 32, borderRadius: 8, justifyContent: 'center', alignItems: 'center'},
-  titleLine: {flexDirection: 'row', alignItems: 'center', gap: 6},
+  titleLine: {flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0},
   pill: {
     fontSize: 12,
     fontWeight: '600',

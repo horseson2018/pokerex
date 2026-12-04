@@ -1,4 +1,4 @@
-import {dictionaries, formatLocale, localizeError, localizeMessage, t, useI18n} from './i18n';
+import {dictionaries, getLocale, localizeError, localizeMessage, t, useI18n} from './i18n';
 import React, {memo, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {Linking, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Native from '../specs/NativeFerry';
@@ -653,31 +653,57 @@ function hasTurnEnd(turn: Turn): turn is Turn & {endedAt: number} {
   );
 }
 
-function turnEndLabel(endedAt: number) {
-  const date = new Date(endedAt);
-  const locale = formatLocale();
-  const time = date.toLocaleTimeString(locale, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
-  if (date.toDateString() === new Date().toDateString()) return time;
-  const day = new Intl.DateTimeFormat(locale, {month: '2-digit', day: '2-digit'})
-    .formatToParts(date)
-    .filter(({type}) => type === 'month' || type === 'day')
-    .map(({value}) => value)
-    .join('-');
-  return day + ' ' + time;
+const CHAT_TIME_GAP_MS = 5 * 60 * 1000;
+const ZH_WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const EN_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+function pad2(n: number) {
+  return n < 10 ? '0' + n : String(n);
+}
+
+function startOfLocalDay(d: Date) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+export function formatChatTime(timestamp: number, now = Date.now()) {
+  const date = new Date(timestamp);
+  const nowDate = new Date(now);
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const dayDiff = Math.round((startOfLocalDay(nowDate) - startOfLocalDay(date)) / 86_400_000);
+  const zh = getLocale() === 'zh';
+
+  if (dayDiff === 0) return time;
+  if (dayDiff === 1) return `${t('yesterday')} ${time}`;
+  if (dayDiff >= 2 && dayDiff <= 6) {
+    const weekday = (zh ? ZH_WEEKDAYS : EN_WEEKDAYS)[date.getDay()];
+    return `${weekday} ${time}`;
+  }
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  if (date.getFullYear() === nowDate.getFullYear()) {
+    return zh ? `${month}月${day}日 ${time}` : `${EN_MONTHS[date.getMonth()]} ${day} ${time}`;
+  }
+  return zh
+    ? `${date.getFullYear()}年${month}月${day}日 ${time}`
+    : `${EN_MONTHS[date.getMonth()]} ${day}, ${date.getFullYear()} ${time}`;
 }
 
 function endsInUser(turn?: Turn) {
-  return (
-    !!turn &&
-    !turn.diff &&
-    !turn.error &&
-    !hasTurnEnd(turn) &&
-    isUser(turn.items.filter(isVisibleItem).at(-1))
-  );
+  return !!turn && !turn.diff && !turn.error && isUser(turn.items.filter(isVisibleItem).at(-1));
 }
 const TurnRow = memo(
   function TurnBody({
@@ -687,6 +713,7 @@ const TurnRow = memo(
     nextUser,
     spaced,
     enteringId,
+    timeLabel,
   }: {
     turn: Turn;
     measure: (id: string, box: RowBox) => void;
@@ -694,6 +721,7 @@ const TurnRow = memo(
     nextUser: boolean;
     spaced: boolean;
     enteringId?: string;
+    timeLabel?: string;
   }) {
     useI18n();
     const {palette} = useTheme();
@@ -703,11 +731,19 @@ const TurnRow = memo(
         collapsable={false}
         onLayout={(e) => measure(turn.id, e.nativeEvent.layout)}
         style={
-          spaced && (previousUser && userSegment(segments[0]) ? styles.tightGap : styles.messageGap)
+          spaced &&
+          (!timeLabel && previousUser && userSegment(segments[0])
+            ? styles.tightGap
+            : styles.messageGap)
         }
       >
+        {!!timeLabel && (
+          <Text testID="chat.turn.endedAt" style={[styles.turnTime, {color: palette.muted}]}>
+            {timeLabel}
+          </Text>
+        )}
         {segments.map((seg, i) => {
-          const previous = i === 0 ? previousUser : userSegment(segments[i - 1]);
+          const previous = i === 0 ? previousUser && !timeLabel : userSegment(segments[i - 1]);
           const next = i === segments.length - 1 ? nextUser : userSegment(segments[i + 1]);
           return (
             <View
@@ -746,11 +782,6 @@ const TurnRow = memo(
             {localizeError(turn.error)}
           </Text>
         )}
-        {hasTurnEnd(turn) && (
-          <Text testID="chat.turn.endedAt" style={[styles.turnEnd, {color: palette.muted}]}>
-            {turnEndLabel(turn.endedAt)}
-          </Text>
-        )}
       </View>
     );
   },
@@ -760,6 +791,7 @@ const TurnRow = memo(
     a.nextUser === b.nextUser &&
     a.spaced === b.spaced &&
     a.enteringId === b.enteringId &&
+    a.timeLabel === b.timeLabel &&
     (a.turn === b.turn || JSON.stringify(a.turn) === JSON.stringify(b.turn)),
 );
 export const decideLabel = (c: string) =>
@@ -907,6 +939,20 @@ export function Timeline({
     () => turns.filter((turn) => turn.items.some(isVisibleItem) || turn.diff || turn.error),
     [turns],
   );
+  const now = Date.now();
+  let lastShownAt: number | undefined;
+  const timeLabels = rows.map((turn) => {
+    if (!hasTurnEnd(turn)) return undefined;
+    const ts = turn.endedAt;
+    const sameDay =
+      lastShownAt !== undefined &&
+      new Date(ts).toDateString() === new Date(lastShownAt).toDateString();
+    if (lastShownAt !== undefined && sameDay && Math.abs(ts - lastShownAt) < CHAT_TIME_GAP_MS) {
+      return undefined;
+    }
+    lastShownAt = ts;
+    return formatChatTime(ts, now);
+  });
   const tail = rows.at(-1);
   const joinsPending = !requests && !!pending?.messages.length && endsInUser(tail);
   const reading = useChatPosition(
@@ -942,12 +988,13 @@ export function Timeline({
               key={turn.id}
               turn={turn}
               measure={reading.measure}
-              previousUser={endsInUser(rows[i - 1])}
+              timeLabel={timeLabels[i]}
+              previousUser={!timeLabels[i] && endsInUser(rows[i - 1])}
               nextUser={
                 endsInUser(turn) &&
                 (i === rows.length - 1
                   ? joinsPending
-                  : isUser(rows[i + 1].items.find(isVisibleItem)))
+                  : !timeLabels[i + 1] && isUser(rows[i + 1].items.find(isVisibleItem)))
               }
               spaced={i > 0 || canLoad}
               enteringId={enteringReply?.turn === turn.id ? enteringReply.id : undefined}
@@ -1050,7 +1097,13 @@ const styles = StyleSheet.create({
   timelineContent: {paddingHorizontal: 16, paddingVertical: 12},
   messageGap: {marginTop: 12},
   tightGap: {marginTop: 4},
-  turnEnd: {alignSelf: 'center', fontSize: 11, marginTop: 6, fontVariant: ['tabular-nums']},
+  turnTime: {
+    alignSelf: 'center',
+    fontSize: 11.5,
+    marginTop: 4,
+    marginBottom: 8,
+    fontVariant: ['tabular-nums'],
+  },
   requests: {gap: 10},
   activity: {gap: 8},
   byline: {fontWeight: '600', fontSize: 14},

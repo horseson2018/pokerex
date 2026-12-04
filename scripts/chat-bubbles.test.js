@@ -42,15 +42,28 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-test('ended turns show a locale-aware time while active or invalid turns have no footer', async () => {
+test('chat timestamps follow WeChat grouping (5 min / cross-day) and date formatting in zh and en', async () => {
   jest.useFakeTimers();
-  jest.setSystemTime(new Date(2026, 11, 3, 18));
-  const previousDay = new Date(2026, 11, 2, 6, 5);
-  const today = new Date(2026, 11, 3, 9, 4);
+  // Friday, Dec 4, 2026 18:00
+  jest.setSystemTime(new Date(2026, 11, 4, 18, 0));
+  const lastYear = new Date(2025, 11, 2, 18, 15);
+  const earlierThisYear = new Date(2026, 10, 20, 14, 30);
+  const withinWeek = new Date(2026, 11, 2, 6, 5); // Wednesday (2 days ago)
+  const yesterday = new Date(2026, 11, 3, 23, 58);
+  const todayMidnight = new Date(2026, 11, 4, 0, 1); // 3 min later, but crossed day -> shown!
+  const todayLater = new Date(2026, 11, 4, 9, 4);
+  const todayWithin5Min = new Date(2026, 11, 4, 9, 7); // +3 min -> hidden!
+  const todayAfter5Min = new Date(2026, 11, 4, 9, 10); // +6 min from 09:04 -> shown!
   const turns = [
-    {...turn('previous', ai('Earlier reply')), endedAt: previousDay.getTime()},
-    {...turn('today', ai('Completed reply')), status: 'completed', endedAt: today.getTime()},
-    {...turn('in-flight', user('Still running')), status: 'in_progress', endedAt: today.getTime()},
+    {...turn('last-year', ai('Last year')), endedAt: lastYear.getTime()},
+    {...turn('this-year', ai('Earlier this year')), endedAt: earlierThisYear.getTime()},
+    {...turn('weekday', ai('Within week')), endedAt: withinWeek.getTime()},
+    {...turn('yesterday', ai('Yesterday')), endedAt: yesterday.getTime()},
+    {...turn('midnight', ai('Cross day')), endedAt: todayMidnight.getTime()},
+    {...turn('today-1', ai('First today')), status: 'completed', endedAt: todayLater.getTime()},
+    {...turn('today-2', ai('Within 5m')), status: 'completed', endedAt: todayWithin5Min.getTime()},
+    {...turn('today-3', ai('After 5m')), status: 'completed', endedAt: todayAfter5Min.getTime()},
+    {...turn('in-flight', user('Still running')), status: 'in_progress', endedAt: todayAfter5Min.getTime() + 600_000},
     {...turn('invalid', user('Unknown time')), status: 'completed', endedAt: Infinity},
     {...turn('missing', user('No time')), status: 'completed'},
   ];
@@ -62,13 +75,30 @@ test('ended turns show a locale-aware time while active or invalid turns have no
       syncLanguage('zh');
       screen = create(timeline({turns}));
     });
-    for (const locale of ['zh', 'en']) {
-      await act(async () => syncLanguage(locale));
-      const footers = hostWithID(screen, 'chat.turn.endedAt');
-      expect(footers.map(({props}) => props.children)).toEqual(['12-02 06:05', '09:04']);
-      for (const {props} of footers)
-        expect(StyleSheet.flatten(props.style)).toMatchObject({fontSize: 11, color: palette.muted});
-    }
+    const zhLabels = hostWithID(screen, 'chat.turn.endedAt');
+    expect(zhLabels.map(({props}) => props.children)).toEqual([
+      '2025年12月2日 18:15',
+      '11月20日 14:30',
+      '星期三 06:05',
+      '昨天 23:58',
+      '00:01',
+      '09:04',
+      '09:10',
+    ]);
+    for (const {props} of zhLabels)
+      expect(StyleSheet.flatten(props.style)).toMatchObject({fontSize: 11.5, color: palette.muted});
+
+    await act(async () => syncLanguage('en'));
+    const enLabels = hostWithID(screen, 'chat.turn.endedAt');
+    expect(enLabels.map(({props}) => props.children)).toEqual([
+      'Dec 2, 2025 18:15',
+      'Nov 20 14:30',
+      'Wed 06:05',
+      'Yesterday 23:58',
+      '00:01',
+      '09:04',
+      '09:10',
+    ]);
   } finally {
     if (screen) await act(async () => screen.unmount());
     syncLanguage('system');

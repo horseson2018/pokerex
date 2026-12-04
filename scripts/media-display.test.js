@@ -1,9 +1,9 @@
 import React from 'react';
-import {Image} from 'react-native';
+import {Image, Modal} from 'react-native';
 import {act, create} from 'react-test-renderer';
 import Native from '../specs/NativeFerry';
 import {Timeline} from '../src/Conversation';
-import {ImageViewer} from '../src/ImageViewer';
+import {ImageViewer, MediaThumb} from '../src/ImageViewer';
 import {MessageActions} from '../src/MessageMenu';
 import {useReduceMotion} from '../src/NavStack';
 import {phone} from '../src/store';
@@ -19,11 +19,15 @@ jest.mock('../specs/NativeFerry', () => ({
         marker: '',
         quote: 0,
         depth: 0,
-        runs: [{text: 'Download PNG', bold: false, italic: false, code: false, link: '/tmp/logo.png'}],
+        runs: [
+          {text: 'Download PNG', bold: false, italic: false, code: false, link: '/tmp/logo.png'},
+        ],
       },
     ]),
   ),
-  cacheMedia: jest.fn(async (id, mime) => `file:///tmp/cache/${id}.${mime === 'image/png' ? 'png' : 'jpg'}`),
+  cacheMedia: jest.fn(
+    async (id, mime) => `file:///tmp/cache/${id}.${mime === 'image/png' ? 'png' : 'jpg'}`,
+  ),
   shareMedia: jest.fn(async () => true),
   store: jest.fn(async () => true),
 }));
@@ -98,7 +102,14 @@ test('imageGeneration renders inline thumbnail, caches via Native.cacheMedia, an
                   type: 'imageGeneration',
                   status: 'in_progress',
                   text: '',
-                  images: [{id: 'pending_1', name: 'pending.png', mime: 'image/png', status: 'in_progress'}],
+                  images: [
+                    {
+                      id: 'pending_1',
+                      name: 'pending.png',
+                      mime: 'image/png',
+                      status: 'in_progress',
+                    },
+                  ],
                 },
               ],
             },
@@ -124,7 +135,9 @@ test('imageGeneration renders inline thumbnail, caches via Native.cacheMedia, an
       'image/png',
       'iVBORw0KGgo=',
     );
-    expect(screen.root.findAllByProps({testID: 'media.pending.pending_1'}).length).toBeGreaterThan(0);
+    expect(screen.root.findAllByProps({testID: 'media.pending.pending_1'}).length).toBeGreaterThan(
+      0,
+    );
     const thumbImages = screen.root.findAllByType(Image);
     expect(thumbImages.length).toBe(1);
     expect(thumbImages[0].props.source.uri).toContain(`${mac}_${media.id}_thumb.png`);
@@ -152,5 +165,92 @@ test('imageGeneration renders inline thumbnail, caches via Native.cacheMedia, an
   } finally {
     await act(async () => screen?.unmount());
     phone.connections.delete(mac);
+  }
+});
+
+test('MediaThumb press measures source rect, opens ImageViewer, and viewer.close dismisses back cleanly', async () => {
+  useReduceMotion.mockReturnValue(false);
+  jest.useFakeTimers();
+
+  const mac = 'viewer-motion-mac';
+  const media = {
+    id: 'm_motion_test_1',
+    name: 'hero.png',
+    mime: 'image/png',
+    width: 1200,
+    height: 800,
+    status: 'completed',
+    prompt: 'Shared element transition test',
+  };
+  phone.mediaUris.set(`${mac}:${media.id}:thumb`, 'file:///tmp/cache/hero_thumb.png');
+  phone.mediaUris.set(`${mac}:${media.id}:full`, 'file:///tmp/cache/hero_full.png');
+  jest.spyOn(phone, 'loadMedia').mockResolvedValue('file:///tmp/cache/hero_full.png');
+
+  const measureInWindow = jest.fn((cb) => cb(24, 180, 140, 96));
+  const onCloseSpy = jest.fn();
+
+  function Harness() {
+    const [viewing, setViewing] = React.useState(undefined);
+    return (
+      <>
+        <MediaThumb mac={mac} media={media} onPress={() => setViewing(media)} />
+        <ImageViewer
+          mac={mac}
+          media={viewing}
+          onClose={() => {
+            onCloseSpy();
+            setViewing(undefined);
+          }}
+        />
+      </>
+    );
+  }
+
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(<Harness />);
+    });
+
+    const thumbNodes = screen.root.findAllByProps({testID: 'media.thumb.' + media.id});
+    const thumbHost = thumbNodes.find((n) => n.instance && typeof n.instance === 'object');
+    expect(thumbHost).toBeTruthy();
+    thumbHost.instance.measureInWindow = measureInWindow;
+
+    const modal = () => screen.root.findByType(Modal);
+    expect(modal().props.visible).toBe(false);
+    expect(modal().props.animationType).toBe('none');
+
+    // Press thumbnail: measures origin rect and opens ImageViewer
+    const thumbBtn = thumbNodes.find((n) => typeof n.props.onPress === 'function');
+    await act(async () => {
+      thumbBtn.props.onPress();
+    });
+    expect(measureInWindow).toHaveBeenCalledTimes(1);
+    expect(modal().props.visible).toBe(true);
+    expect(screen.root.findAllByProps({testID: 'viewer.image'}).length).toBeGreaterThan(0);
+
+    // Advance open animation to completion
+    await act(async () => {
+      jest.advanceTimersByTime(450);
+    });
+
+    // Tap viewer.close (double-tap guarded): re-measures source rect and animates back cleanly
+    const closeBtn = screen.root
+      .findAllByProps({testID: 'viewer.close'})
+      .find((n) => typeof n.props.onPress === 'function');
+    await act(async () => {
+      closeBtn.props.onPress();
+      closeBtn.props.onPress();
+    });
+    expect(measureInWindow).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(onCloseSpy).toHaveBeenCalledTimes(1);
+    expect(modal().props.visible).toBe(false);
+  } finally {
+    await act(async () => screen?.unmount());
+    jest.useRealTimers();
   }
 });

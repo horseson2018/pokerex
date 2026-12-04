@@ -1,9 +1,9 @@
 import {localizeError, localizeMessage, t as translateText, useI18n} from './i18n';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  AccessibilityInfo,
   Alert,
   Animated,
+  Easing,
   Keyboard,
   Pressable,
   ScrollView,
@@ -72,6 +72,7 @@ import {confirmDeletePane, openPane, type Nav} from './Pages';
 import {anchorFromEvent} from './ContextMenu';
 import {AgentLink} from './AgentLink';
 import {DetailSwitch} from './DetailSwitch';
+import {useReduceMotion} from './NavStack';
 
 import {PaneDock} from './PaneDock';
 import {useTerminalViewport} from './useTerminalViewport';
@@ -79,6 +80,7 @@ import {TerminalControls} from './RexControls';
 import {defaultCommands, QueuedBar, SlashMenu} from './SlashMenu';
 
 type Mode = '会话' | '终端';
+const transitionEasing = Easing.bezier(0.32, 0.72, 0, 1);
 type Pages = {turns: Turn[]; cursor: string | null; beforeId?: string; end: boolean};
 type Bound = {
   connection?: Connection;
@@ -394,8 +396,10 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     [keyboard, setKeyboard] = useState(false),
     [ctrl, setCtrl] = useState(false);
   const animationTicket = useRef('');
-  const reduce = useRef(false),
-    transition = useRef(new Animated.Value(mode === '终端' ? 1 : 0)).current;
+  const reduced = useReduceMotion();
+  const reduce = useRef(reduced);
+  reduce.current = reduced;
+  const transition = useRef(new Animated.Value(mode === '终端' ? 1 : 0)).current;
   const c = phone.connections.get(mac),
     version = id + '/' + (c?.lease || ''),
     draftKey = phone.draftKey(mac, t),
@@ -445,7 +449,8 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
       } else
         Animated.timing(transition, {
           toValue: next === '终端' ? 1 : 0,
-          duration: 160,
+          duration: 320,
+          easing: transitionEasing,
           useNativeDriver: true,
         }).start(({finished}) =>
           Native.transition(ticket, finished ? 'end' : 'interrupted', false),
@@ -454,21 +459,16 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
     [modeKey, transition],
   );
   useEffect(() => {
+    if (reduced) {
+      transition.stopAnimation();
+      transition.setValue(current.current === '终端' ? 1 : 0);
+    }
+  }, [reduced, transition]);
+  useEffect(() => {
     alive.current = true;
-    AccessibilityInfo.isReduceMotionEnabled().then((v) => {
-      reduce.current = v;
-    });
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (v) => {
-      reduce.current = v;
-      if (v) {
-        transition.stopAnimation();
-        transition.setValue(current.current === '终端' ? 1 : 0);
-      }
-    });
     return () => {
       alive.current = false;
       Native.transition(animationTicket.current, 'interrupted', reduce.current);
-      sub.remove();
       transition.stopAnimation();
     };
   }, [transition]);
@@ -670,6 +670,50 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
   ]);
   const displayed = chat?.turns ?? [];
   const showChatSearch = searchOpen && mode === '会话' && !loc.event && !loc.request;
+  const searchAnim = useRef(new Animated.Value(showChatSearch ? 1 : 0)).current;
+  const [searchRendered, setSearchRendered] = useState(showChatSearch);
+  const searchRenderedRef = useRef(showChatSearch);
+  useEffect(() => {
+    searchAnim.stopAnimation();
+    if (showChatSearch) {
+      searchRenderedRef.current = true;
+      setSearchRendered(true);
+      if (reduced) {
+        searchAnim.setValue(1);
+        return;
+      }
+      Animated.timing(searchAnim, {
+        toValue: 1,
+        duration: 260,
+        easing: transitionEasing,
+        useNativeDriver: false,
+      }).start();
+      return;
+    }
+    if (!searchRenderedRef.current) {
+      searchAnim.setValue(0);
+      return;
+    }
+    if (reduced) {
+      searchRenderedRef.current = false;
+      searchAnim.setValue(0);
+      setSearchRendered(false);
+      return;
+    }
+    Animated.timing(searchAnim, {
+      toValue: 0,
+      duration: 200,
+      easing: transitionEasing,
+      useNativeDriver: false,
+    }).start(({finished}) => {
+      if (finished && alive.current) {
+        searchRenderedRef.current = false;
+        setSearchRendered(false);
+      }
+    });
+  }, [showChatSearch, reduced, searchAnim]);
+  useEffect(() => () => searchAnim.stopAnimation(), [searchAnim]);
+  const renderChatSearch = showChatSearch || (!reduced && searchRendered);
   const chatHits = useMemo(
     () => (showChatSearch ? findChatHits(chat?.turns ?? [], chatQuery, localizeError) : []),
     [showChatSearch, chat?.turns, chatQuery],
@@ -1244,58 +1288,91 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           />
         </View>
       )}
-      {showChatSearch && (
-        <View style={styles.searchBar}>
-          <View style={s.grow}>
-            <Field
-              testID="chat.search.field"
-              icon="magnifyingglass"
-              autoFocus
-              returnKeyType="search"
-              placeholder={translateText('searchChat')}
-              value={chatQuery}
-              onChangeText={(text) => {
-                setChatQuery(text);
-                setHitCursor(0);
-              }}
-              onClear={
-                chatQuery
-                  ? () => {
-                      setChatQuery('');
-                      setHitCursor(0);
-                    }
-                  : undefined
-              }
-              onSubmitEditing={() => chatHits.length > 0 && setHitCursor((index) => index + 1)}
+      {renderChatSearch && (
+        <Animated.View
+          pointerEvents={showChatSearch ? 'auto' : 'none'}
+          accessibilityElementsHidden={!showChatSearch}
+          importantForAccessibility={showChatSearch ? 'auto' : 'no-hide-descendants'}
+          style={[
+            styles.searchBarWrap,
+            {
+              maxHeight: searchAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, 58],
+              }),
+            },
+          ]}
+        >
+          <Animated.View
+            style={[
+              styles.searchBar,
+              {
+                opacity: searchAnim,
+                transform: [
+                  {
+                    translateY: searchAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-8, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <View style={s.grow}>
+              <Field
+                testID="chat.search.field"
+                icon="magnifyingglass"
+                autoFocus={showChatSearch}
+                returnKeyType="search"
+                placeholder={translateText('searchChat')}
+                value={chatQuery}
+                onChangeText={(text) => {
+                  setChatQuery(text);
+                  setHitCursor(0);
+                }}
+                onClear={
+                  chatQuery
+                    ? () => {
+                        setChatQuery('');
+                        setHitCursor(0);
+                      }
+                    : undefined
+                }
+                onSubmitEditing={() => chatHits.length > 0 && setHitCursor((index) => index + 1)}
+              />
+            </View>
+            <Text
+              testID="chat.search.count"
+              style={[styles.searchCount, {color: palette.secondary}]}
+            >
+              {chatQuery.trim()
+                ? chatHits.length
+                  ? translateText('chatMatchPosition', {
+                      current: clampHit(hitCursor, chatHits.length) + 1,
+                      total: chatHits.length,
+                    })
+                  : translateText('noChatMatches')
+                : ''}
+            </Text>
+            <IconButton
+              id="chat.search.prev"
+              icon="chevron.up"
+              size={32}
+              label={translateText('previousMatch')}
+              disabled={!chatHits.length}
+              onPress={() => setHitCursor((index) => index - 1)}
             />
-          </View>
-          <Text testID="chat.search.count" style={[styles.searchCount, {color: palette.secondary}]}>
-            {chatQuery.trim()
-              ? chatHits.length
-                ? translateText('chatMatchPosition', {
-                    current: clampHit(hitCursor, chatHits.length) + 1,
-                    total: chatHits.length,
-                  })
-                : translateText('noChatMatches')
-              : ''}
-          </Text>
-          <IconButton
-            id="chat.search.prev"
-            icon="chevron.up"
-            size={32}
-            label={translateText('previousMatch')}
-            disabled={!chatHits.length}
-            onPress={() => setHitCursor((index) => index - 1)}
-          />
-          <IconButton
-            id="chat.search.next"
-            icon="chevron.down"
-            size={32}
-            label={translateText('nextMatch')}
-            disabled={!chatHits.length}
-            onPress={() => setHitCursor((index) => index + 1)}
-          />
-        </View>
+            <IconButton
+              id="chat.search.next"
+              icon="chevron.down"
+              size={32}
+              label={translateText('nextMatch')}
+              disabled={!chatHits.length}
+              onPress={() => setHitCursor((index) => index + 1)}
+            />
+          </Animated.View>
+        </Animated.View>
       )}
       {focused && addingPane && !loc.event && !loc.request && (
         <NewPaneSheet
@@ -1370,6 +1447,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
               {
                 opacity: transition.interpolate({inputRange: [0, 1], outputRange: [1, 0]}),
                 transform: [
+                  {translateX: transition.interpolate({inputRange: [0, 1], outputRange: [0, -18]})},
                   {scale: transition.interpolate({inputRange: [0, 1], outputRange: [1, 0.985]})},
                 ],
                 backgroundColor: palette.chatCanvas,
@@ -1590,6 +1668,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
             {
               opacity: transition,
               transform: [
+                {translateX: transition.interpolate({inputRange: [0, 1], outputRange: [18, 0]})},
                 {scale: transition.interpolate({inputRange: [0, 1], outputRange: [0.985, 1]})},
               ],
               backgroundColor: palette.terminalBg,
@@ -1704,6 +1783,7 @@ const styles = StyleSheet.create({
   dot: {width: 6, height: 6, borderRadius: 3},
   status: {flex: 1, fontSize: 12, lineHeight: 17},
   hint: {fontSize: 12, paddingHorizontal: 16, paddingVertical: 4},
+  searchBarWrap: {overflow: 'hidden'},
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',

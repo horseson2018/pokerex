@@ -3,7 +3,9 @@ import {
   Animated,
   Dimensions,
   Easing,
+  LayoutAnimation,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -84,7 +86,102 @@ export const contextMenu = {
 const MENU_WIDTH = 228;
 const MARGIN = 14;
 const OFFSET_Y = 12;
-const easeOut = Easing.bezier(0.22, 1, 0.36, 1);
+const menuEase = Easing.bezier(0.32, 0.72, 0, 1);
+
+function animateMenuLayout(reduced: boolean) {
+  if (reduced || Platform.OS !== 'ios' || typeof LayoutAnimation?.configureNext !== 'function')
+    return;
+  LayoutAnimation.configureNext({
+    duration: 200,
+    create: {type: LayoutAnimation.Types.easeOut, property: LayoutAnimation.Properties.opacity},
+    update: {type: LayoutAnimation.Types.easeOut},
+    delete: {type: LayoutAnimation.Types.easeOut, property: LayoutAnimation.Properties.opacity},
+  });
+}
+
+type RenderedMenu = {
+  request: ContextMenuRequest;
+  stagger: boolean;
+  cycle: number;
+};
+
+function MenuItemRow({
+  item,
+  index,
+  stagger,
+  reduced,
+  palette,
+}: {
+  item: ContextMenuItem;
+  index: number;
+  stagger: boolean;
+  reduced: boolean;
+  palette: ReturnType<typeof useTheme>['palette'];
+}) {
+  const shouldStagger = stagger && !reduced;
+  const itemAnim = useRef(new Animated.Value(shouldStagger ? 0 : 1)).current;
+
+  useEffect(() => {
+    if (!shouldStagger) {
+      itemAnim.stopAnimation();
+      itemAnim.setValue(1);
+      return;
+    }
+    itemAnim.setValue(0);
+    Animated.timing(itemAnim, {
+      toValue: 1,
+      duration: 150,
+      delay: Math.min(100, 40 + index * 18),
+      easing: menuEase,
+      useNativeDriver: true,
+    }).start();
+    return () => itemAnim.stopAnimation();
+  }, [shouldStagger, index, itemAnim]);
+
+  const tint = item.destructive ? palette.danger : palette.ink;
+
+  return (
+    <Animated.View
+      style={{
+        opacity: itemAnim,
+        transform: [
+          {
+            translateY: itemAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [4, 0],
+            }),
+          },
+        ],
+      }}
+    >
+      <Pressable
+        testID={item.id ? 'contextMenu.item.' + item.id : undefined}
+        accessibilityRole="menuitem"
+        accessibilityState={{disabled: !!item.disabled}}
+        disabled={item.disabled}
+        onPress={() => {
+          haptic(item.destructive ? 'medium' : 'selection');
+          if (!item.keepOpen) contextMenu.close();
+          item.onPress?.();
+        }}
+        style={({pressed}) => [
+          styles.item,
+          index > 0 && {
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: palette.hair,
+          },
+          pressed && {backgroundColor: palette.fill},
+          item.disabled && {opacity: 0.36},
+        ]}
+      >
+        <Text numberOfLines={1} style={[styles.itemLabel, {color: tint}]}>
+          {item.label}
+        </Text>
+        {!!item.icon && <SymbolIcon name={item.icon} size={15} color={tint} />}
+      </Pressable>
+    </Animated.View>
+  );
+}
 
 export function ContextMenuHost() {
   useI18n();
@@ -97,40 +194,130 @@ export function ContextMenuHost() {
   const insets = useSafeAreaInsets();
   const reduced = useReduceMotion();
   const [measuredHeight, setMeasuredHeight] = useState(0);
-  const anim = useRef(new Animated.Value(0)).current;
+  const [rendered, setRendered] = useState<RenderedMenu | null>(() =>
+    request ? {request, stagger: false, cycle: 0} : null,
+  );
+  const anim = useRef(new Animated.Value(request ? 1 : 0)).current;
+  const contentAnim = useRef(new Animated.Value(1)).current;
+  const activeRequestRef = useRef<ContextMenuRequest | null>(request);
+  const prevRequestRef = useRef<ContextMenuRequest | null>(request);
+  const renderedRef = useRef<RenderedMenu | null>(rendered);
+  const cycleRef = useRef(0);
+
+  activeRequestRef.current = request;
+  renderedRef.current = rendered;
 
   useEffect(() => {
-    setMeasuredHeight(0);
-    if (!request) {
+    if (request) {
+      const prev = prevRequestRef.current;
+      prevRequestRef.current = request;
+
+      if (prev === request) {
+        if (reduced) {
+          anim.stopAnimation();
+          anim.setValue(1);
+          contentAnim.stopAnimation();
+          contentAnim.setValue(1);
+        }
+        return;
+      }
+
+      const wasOpen = prev !== null;
+      if (wasOpen) {
+        animateMenuLayout(reduced);
+        setMeasuredHeight(0);
+        const next: RenderedMenu = {request, stagger: false, cycle: cycleRef.current};
+        renderedRef.current = next;
+        setRendered(next);
+        anim.stopAnimation();
+        anim.setValue(1);
+        contentAnim.stopAnimation();
+        if (reduced) {
+          contentAnim.setValue(1);
+        } else {
+          contentAnim.setValue(0.55);
+          Animated.timing(contentAnim, {
+            toValue: 1,
+            duration: 140,
+            easing: menuEase,
+            useNativeDriver: true,
+          }).start();
+        }
+        return;
+      }
+
+      cycleRef.current += 1;
+      setMeasuredHeight(0);
+      const next: RenderedMenu = {request, stagger: !reduced, cycle: cycleRef.current};
+      renderedRef.current = next;
+      setRendered(next);
+      contentAnim.stopAnimation();
+      contentAnim.setValue(1);
+      anim.stopAnimation();
+      if (reduced) {
+        anim.setValue(1);
+      } else {
+        Animated.timing(anim, {
+          toValue: 1,
+          duration: 220,
+          easing: menuEase,
+          useNativeDriver: true,
+        }).start();
+      }
+      return;
+    }
+
+    prevRequestRef.current = null;
+    if (!renderedRef.current) {
+      anim.stopAnimation();
       anim.setValue(0);
       return;
     }
+
     if (reduced) {
-      anim.setValue(1);
+      anim.stopAnimation();
+      anim.setValue(0);
+      contentAnim.stopAnimation();
+      contentAnim.setValue(1);
+      renderedRef.current = null;
+      setRendered(null);
       return;
     }
-    anim.setValue(0);
-    Animated.timing(anim, {
-      toValue: 1,
-      duration: 190,
-      easing: easeOut,
-      useNativeDriver: true,
-    }).start();
-    return () => anim.stopAnimation();
-  }, [request, reduced, anim]);
 
-  if (!request) return null;
+    anim.stopAnimation();
+    Animated.timing(anim, {
+      toValue: 0,
+      duration: 165,
+      easing: menuEase,
+      useNativeDriver: true,
+    }).start(({finished}) => {
+      if (finished && !activeRequestRef.current) {
+        renderedRef.current = null;
+        setRendered(null);
+      }
+    });
+  }, [request, reduced, anim, contentAnim]);
+
+  useEffect(() => {
+    return () => {
+      anim.stopAnimation();
+      contentAnim.stopAnimation();
+    };
+  }, [anim, contentAnim]);
+
+  if (!rendered) return null;
+  const activeMenu = rendered.request;
 
   const {width: screenW, height: screenH} = Dimensions.get('window');
   const estimatedHeight =
-    (request.title ? 34 : 0) + (request.subtitle ? 36 : 0) + request.items.length * 46 + 8;
+    (activeMenu.title ? 34 : 0) + (activeMenu.subtitle ? 36 : 0) + activeMenu.items.length * 46 + 8;
   const menuH = measuredHeight || estimatedHeight;
   const topBound = Math.max(insets.top + 10, 24);
   const bottomBound = Math.max(topBound + 80, screenH - Math.max(insets.bottom, 16) - 12);
 
-  const anchorX = request.anchor?.x ?? screenW * 0.5;
-  const anchorY = request.anchor?.y ?? screenH * 0.38;
-  const align = request.anchor?.align ?? 'auto';
+  const anchorX = activeMenu.anchor?.x ?? screenW * 0.5;
+  const anchorY = activeMenu.anchor?.y ?? screenH * 0.38;
+  const align = activeMenu.anchor?.align ?? 'auto';
 
   let left: number;
   if (align === 'right') {
@@ -146,6 +333,15 @@ export function ContextMenuHost() {
   const rawTop = flipped ? anchorY - OFFSET_Y - menuH : belowTop;
   const top = Math.max(topBound, Math.min(bottomBound - menuH, rawTop));
 
+  const originX = activeMenu.anchor
+    ? Math.max(-14, Math.min(14, (anchorX - (left + MENU_WIDTH / 2)) * 0.14))
+    : 0;
+  const originY = activeMenu.anchor
+    ? Math.max(-12, Math.min(12, (anchorY - (top + menuH / 2)) * 0.12))
+    : flipped
+    ? 8
+    : -8;
+
   const surfaceBg = dark ? 'rgba(34, 34, 38, 0.96)' : 'rgba(255, 255, 255, 0.97)';
   const borderColor = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.09)';
   const backdropColor = dark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(0, 0, 0, 0.18)';
@@ -158,7 +354,7 @@ export function ContextMenuHost() {
       statusBarTranslucent
       onRequestClose={() => contextMenu.close()}
     >
-      <View style={styles.root} pointerEvents="box-none">
+      <View style={styles.root} pointerEvents={request ? 'auto' : 'none'}>
         <Pressable
           testID="contextMenu.backdrop"
           accessible={false}
@@ -174,7 +370,7 @@ export function ContextMenuHost() {
           testID="contextMenu.card"
           onLayout={(e) => {
             const h = e.nativeEvent.layout.height;
-            if (h > 0 && Math.abs(h - measuredHeight) > 2) setMeasuredHeight(h);
+            if (request && h > 0 && Math.abs(h - measuredHeight) > 2) setMeasuredHeight(h);
           }}
           style={[
             styles.shadowWrap,
@@ -186,9 +382,15 @@ export function ContextMenuHost() {
               opacity: anim,
               transform: [
                 {
+                  translateX: anim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [originX, 0],
+                  }),
+                },
+                {
                   translateY: anim.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [flipped ? 6 : -6, 0],
+                    outputRange: [originY, 0],
                   }),
                 },
                 {
@@ -202,51 +404,35 @@ export function ContextMenuHost() {
           ]}
         >
           <View style={[styles.surface, {backgroundColor: surfaceBg, borderColor}]}>
-            {(!!request.title || !!request.subtitle) && (
-              <View style={[styles.header, {borderBottomColor: palette.hair}]}>
-                {!!request.title && (
-                  <Text numberOfLines={1} style={[styles.headerTitle, {color: palette.secondary}]}>
-                    {request.title}
-                  </Text>
-                )}
-                {!!request.subtitle && (
-                  <Text numberOfLines={3} style={[styles.headerSubtitle, {color: palette.muted}]}>
-                    {request.subtitle}
-                  </Text>
-                )}
-              </View>
-            )}
-            {request.items.map((item, idx) => {
-              const tint = item.destructive ? palette.danger : palette.ink;
-              return (
-                <Pressable
-                  key={item.id ?? item.label + '-' + idx}
-                  testID={item.id ? 'contextMenu.item.' + item.id : undefined}
-                  accessibilityRole="menuitem"
-                  accessibilityState={{disabled: !!item.disabled}}
-                  disabled={item.disabled}
-                  onPress={() => {
-                    haptic(item.destructive ? 'medium' : 'selection');
-                    if (!item.keepOpen) contextMenu.close();
-                    item.onPress?.();
-                  }}
-                  style={({pressed}) => [
-                    styles.item,
-                    idx > 0 && {
-                      borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: palette.hair,
-                    },
-                    pressed && {backgroundColor: palette.fill},
-                    item.disabled && {opacity: 0.36},
-                  ]}
-                >
-                  <Text numberOfLines={1} style={[styles.itemLabel, {color: tint}]}>
-                    {item.label}
-                  </Text>
-                  {!!item.icon && <SymbolIcon name={item.icon} size={15} color={tint} />}
-                </Pressable>
-              );
-            })}
+            <Animated.View style={{opacity: contentAnim}}>
+              {(!!activeMenu.title || !!activeMenu.subtitle) && (
+                <View style={[styles.header, {borderBottomColor: palette.hair}]}>
+                  {!!activeMenu.title && (
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.headerTitle, {color: palette.secondary}]}
+                    >
+                      {activeMenu.title}
+                    </Text>
+                  )}
+                  {!!activeMenu.subtitle && (
+                    <Text numberOfLines={3} style={[styles.headerSubtitle, {color: palette.muted}]}>
+                      {activeMenu.subtitle}
+                    </Text>
+                  )}
+                </View>
+              )}
+              {activeMenu.items.map((item, idx) => (
+                <MenuItemRow
+                  key={`${rendered.cycle}-${item.id ?? item.label + '-' + idx}`}
+                  item={item}
+                  index={idx}
+                  stagger={rendered.stagger}
+                  reduced={reduced}
+                  palette={palette}
+                />
+              ))}
+            </Animated.View>
           </View>
         </Animated.View>
       </View>

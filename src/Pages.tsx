@@ -9,11 +9,14 @@ import {
 } from './i18n';
 import React, {useEffect, useRef, useState} from 'react';
 import {
+  AccessibilityInfo,
   Alert,
   Animated,
   Easing,
   Keyboard,
+  LayoutAnimation,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -195,11 +198,29 @@ function triageActions(
 const activity = (w: Session) =>
   Math.max(0, ...w.blocks.map((p) => Math.max(paneActivity(p), p.updatedAt ?? 0)));
 
+function animateListLayout(reduced: boolean) {
+  if (reduced || Platform.OS !== 'ios' || typeof LayoutAnimation?.configureNext !== 'function')
+    return;
+  LayoutAnimation.configureNext({
+    duration: 240,
+    create: {
+      type: LayoutAnimation.Types.easeInEaseOut,
+      property: LayoutAnimation.Properties.opacity,
+    },
+    update: {type: LayoutAnimation.Types.easeInEaseOut},
+    delete: {
+      type: LayoutAnimation.Types.easeInEaseOut,
+      property: LayoutAnimation.Properties.opacity,
+    },
+  });
+}
+
 function confirmDeleteSession(
   mac: string,
   session: Session,
   onDone?: () => void,
   anchor?: ContextMenuAnchor,
+  reduced = false,
 ) {
   contextMenu.open({
     title: t('deleteSession'),
@@ -216,11 +237,14 @@ function confirmDeleteSession(
             try {
               await phone.operation(mac, 'rexCloseSession', {session: session.id});
               const pins = phone.get<string[]>(key(mac, 'pins'), []);
-              if (pins.includes(session.id))
+              if (pins.includes(session.id)) {
+                animateListLayout(reduced);
                 await phone.set(
                   key(mac, 'pins'),
                   pins.filter((x) => x !== session.id),
                 );
+              }
+              animateListLayout(reduced);
               await phone.refresh(mac);
               onDone?.();
             } catch (e) {
@@ -242,6 +266,7 @@ function confirmDeleteTab(
   paneCount: number,
   onDone?: () => void,
   anchor?: ContextMenuAnchor,
+  reduced = false,
 ) {
   contextMenu.open({
     title: t('deleteTab'),
@@ -260,6 +285,7 @@ function confirmDeleteTab(
           void (async () => {
             try {
               await phone.operation(mac, 'rexCloseWindow', {session: sessionId, window: windowId});
+              animateListLayout(reduced);
               await phone.refresh(mac);
               onDone?.();
             } catch (e) {
@@ -279,6 +305,7 @@ export function confirmDeletePane(
   pane: Pick<Pane, 'id' | 'name'>,
   onDone?: () => void,
   anchor?: ContextMenuAnchor,
+  reduced?: boolean,
 ) {
   contextMenu.open({
     title: t('deletePane'),
@@ -294,6 +321,9 @@ export function confirmDeletePane(
           void (async () => {
             try {
               await phone.operation(mac, 'rexClosePane', {session: sessionId, block: pane.id});
+              const shouldReduce =
+                reduced ?? (await AccessibilityInfo.isReduceMotionEnabled().catch(() => false));
+              animateListLayout(shouldReduce);
               await phone.refresh(mac);
               onDone?.();
             } catch (e) {
@@ -746,6 +776,7 @@ function SessionTab({
   selectPane: (pane: Pane) => void;
 }) {
   useI18n();
+  const reduced = useReduceMotion();
   const [first] = panes;
   const tabName = first.tab || t('tab');
   const multiple = panes.length > 1;
@@ -761,6 +792,7 @@ function SessionTab({
       panes.length,
       undefined,
       anchorFromEvent(event),
+      reduced,
     );
   };
   return (
@@ -788,7 +820,7 @@ function SessionTab({
               action={() => selectPane(p)}
               long={(e) => {
                 haptic('medium');
-                confirmDeletePane(mac, session, p, undefined, anchorFromEvent(e));
+                confirmDeletePane(mac, session, p, undefined, anchorFromEvent(e), reduced);
               }}
             />
           ))}
@@ -944,6 +976,7 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
   usePhone();
   useI18n();
   const {palette} = useTheme();
+  const reduced = useReduceMotion();
   const online = !!phone.connections.get(mac)?.ready;
   const [query, setQuery] = useState(''),
     [filter, setFilter] = useState<SessionFilter>('全部'),
@@ -984,13 +1017,15 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
           id: 'pin',
           label: pins.includes(w.id) ? t('unpin') : t('pin'),
           icon: pins.includes(w.id) ? 'pin.slash' : 'pin',
-          onPress: () =>
-            phone
+          onPress: () => {
+            animateListLayout(reduced);
+            return phone
               .set(
                 key(mac, 'pins'),
                 pins.includes(w.id) ? pins.filter((x) => x !== w.id) : [...pins, w.id],
               )
-              .catch((e) => phone.report(e)),
+              .catch((e) => phone.report(e));
+          },
         },
         {
           id: 'rename',
@@ -1011,7 +1046,7 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
           icon: 'trash',
           destructive: true,
           keepOpen: true,
-          onPress: () => confirmDeleteSession(mac, w, undefined, anchor),
+          onPress: () => confirmDeleteSession(mac, w, undefined, anchor, reduced),
         },
       ],
     });
@@ -1118,7 +1153,14 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
           placeholder={t('searchSessions')}
           value={query}
           onChangeText={setQuery}
-          onClear={query ? () => setQuery('') : undefined}
+          onClear={
+            query
+              ? () => {
+                  animateListLayout(reduced);
+                  setQuery('');
+                }
+              : undefined
+          }
         />
         {group(t('needsAttention'), urgentRows)}
         {group(t('pin'), pinnedRows)}
@@ -1133,6 +1175,7 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
             label={q || filter === '待处理' ? t('clearFilters') : t('newSession')}
             onPress={() => {
               if (q || filter === '待处理') {
+                animateListLayout(reduced);
                 setQuery('');
                 setFilter('全部');
               } else nav({page: 'create', mac});
@@ -1152,6 +1195,7 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
                   selected={option === filter}
                   onPress={() => {
                     haptic('selection');
+                    animateListLayout(reduced);
                     setFilter(option);
                     setFilterOpen(false);
                   }}
@@ -1412,6 +1456,7 @@ export function Panes({
   usePhone();
   useI18n();
   const {palette} = useTheme();
+  const reduced = useReduceMotion();
   const w = phone.session(mac, session);
   const blocks = w?.blocks ?? [];
   const [filter, setFilter] = useState(windowID);
@@ -1489,7 +1534,10 @@ export function Panes({
             mac={mac}
             session={session}
             selected={selected ?? (tabs.length === 1 ? tabs[0][0] : '')}
-            select={(id) => setFilter(id || undefined)}
+            select={(id) => {
+              animateListLayout(reduced);
+              setFilter(id || undefined);
+            }}
             onLongPress={(id, event) => {
               const group = tabs.find(([wid]) => wid === id)?.[1];
               if (group)
@@ -1500,9 +1548,13 @@ export function Panes({
                   group[0].tab || t('tab'),
                   group.length,
                   () => {
-                    if (filter === id) setFilter(undefined);
+                    if (filter === id) {
+                      animateListLayout(reduced);
+                      setFilter(undefined);
+                    }
                   },
                   anchorFromEvent(event),
+                  reduced,
                 );
             }}
             onAdd={() => setCreation({kind: 'window'})}
@@ -1550,7 +1602,8 @@ export function Panes({
                           icon: 'trash',
                           destructive: true,
                           keepOpen: true,
-                          onPress: () => confirmDeletePane(mac, session, p, undefined, menuAnchor),
+                          onPress: () =>
+                            confirmDeletePane(mac, session, p, undefined, menuAnchor, reduced),
                         },
                       ],
                     });

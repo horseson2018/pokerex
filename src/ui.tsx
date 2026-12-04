@@ -1,10 +1,14 @@
 import {t, useI18n} from './i18n';
-import React from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Appearance,
+  Dimensions,
   DynamicColorIOS,
+  Easing,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   processColor,
@@ -15,13 +19,17 @@ import {
   View,
   type DimensionValue,
   type GestureResponderEvent,
+  type LayoutChangeEvent,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import FerrySymbol from '../specs/FerrySymbolNativeComponent';
+import {useReduceMotion} from './NavStack';
 import {darkPalette, haptic, lightPalette, useTheme, type Palette} from './theme';
+
+const MOTION_EASING = Easing.bezier(0.32, 0.72, 0, 1);
 
 type Token = {[K in keyof Palette]: Palette[K] extends string ? K : never}[keyof Palette];
 function currentColor(token: Token) {
@@ -253,29 +261,254 @@ export function Sheet({
 }) {
   useI18n();
   const {palette} = useTheme();
+  const reduced = useReduceMotion();
+  const initialHeight = Math.max(1, Math.round(Dimensions.get('window').height * 0.65));
+  const [mounted, setMounted] = useState(visible);
+  const [sheetHeight, setSheetHeight] = useState(initialHeight);
+  const sheetHeightRef = useRef(initialHeight);
+  const translateY = useRef(new Animated.Value(visible && reduced ? 0 : initialHeight)).current;
+  const reducedRef = useRef(reduced);
+  const onCloseRef = useRef(onClose);
+  const closingRef = useRef(false);
+  const draggingRef = useRef(false);
+  const aliveRef = useRef(true);
+  const openedAtRef = useRef(Date.now());
+  const animatedOpenRef = useRef(false);
+
+  useLayoutEffect(() => {
+    reducedRef.current = reduced;
+    onCloseRef.current = onClose;
+  }, [reduced, onClose]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      translateY.stopAnimation();
+    };
+  }, [translateY]);
+
+  useLayoutEffect(() => {
+    if (visible) {
+      if (!mounted) {
+        openedAtRef.current = Date.now();
+        closingRef.current = false;
+        setMounted(true);
+        return;
+      }
+      draggingRef.current = false;
+      if (reduced) {
+        closingRef.current = false;
+        translateY.stopAnimation();
+        translateY.setValue(0);
+        return;
+      }
+      if (!animatedOpenRef.current) {
+        const wasClosing = closingRef.current;
+        closingRef.current = false;
+        animatedOpenRef.current = true;
+        if (wasClosing || Date.now() - openedAtRef.current < 250) {
+          translateY.stopAnimation();
+          if (!wasClosing) translateY.setValue(sheetHeightRef.current);
+          Animated.timing(translateY, {
+            toValue: 0,
+            duration: 360,
+            easing: MOTION_EASING,
+            useNativeDriver: true,
+            isInteraction: false,
+          }).start();
+        }
+      }
+      return;
+    }
+
+    animatedOpenRef.current = false;
+    draggingRef.current = false;
+    if (!mounted) {
+      closingRef.current = false;
+      return;
+    }
+    if (reduced || closingRef.current) {
+      closingRef.current = false;
+      translateY.stopAnimation();
+      setMounted(false);
+      return;
+    }
+    closingRef.current = true;
+    translateY.stopAnimation();
+    Animated.timing(translateY, {
+      toValue: sheetHeightRef.current,
+      duration: 240,
+      easing: MOTION_EASING,
+      useNativeDriver: true,
+      isInteraction: false,
+    }).start(() => {
+      if (!aliveRef.current || !closingRef.current) return;
+      closingRef.current = false;
+      setMounted(false);
+    });
+  }, [visible, mounted, reduced, translateY]);
+
+  const dismiss = useCallback(() => {
+    if (closingRef.current) return;
+    draggingRef.current = false;
+    translateY.stopAnimation();
+    if (reducedRef.current) {
+      onCloseRef.current();
+      return;
+    }
+    closingRef.current = true;
+    Animated.timing(translateY, {
+      toValue: sheetHeightRef.current,
+      duration: 220,
+      easing: MOTION_EASING,
+      useNativeDriver: true,
+      isInteraction: false,
+    }).start(() => {
+      if (!aliveRef.current || !closingRef.current) return;
+      onCloseRef.current();
+    });
+  }, [translateY]);
+
+  const handleSheetLayout = useCallback((event: LayoutChangeEvent) => {
+    const h = event.nativeEvent.layout.height;
+    if (h > 0 && Math.abs(h - sheetHeightRef.current) > 2) {
+      sheetHeightRef.current = h;
+      setSheetHeight(h);
+    }
+  }, []);
+
+  const backdropOpacity = useMemo(
+    () =>
+      translateY.interpolate({
+        inputRange: [0, Math.max(1, sheetHeight)],
+        outputRange: [1, 0],
+        extrapolate: 'clamp',
+      }),
+    [translateY, sheetHeight],
+  );
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onStartShouldSetPanResponderCapture: () => false,
+        onMoveShouldSetPanResponderCapture: (_, gesture) =>
+          !closingRef.current &&
+          gesture.numberActiveTouches === 1 &&
+          gesture.dy > 4 &&
+          Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderGrant: () => {
+          draggingRef.current = true;
+          translateY.stopAnimation();
+        },
+        onPanResponderMove: (_, gesture) => {
+          if (!draggingRef.current || closingRef.current) return;
+          translateY.setValue(gesture.dy >= 0 ? gesture.dy : gesture.dy * 0.18);
+        },
+        onPanResponderRelease: (_, gesture) => {
+          if (!draggingRef.current) return;
+          draggingRef.current = false;
+          const targetH = sheetHeightRef.current;
+          const shouldDismiss = gesture.dy > Math.min(110, targetH * 0.25) || gesture.vy > 0.55;
+          if (shouldDismiss) {
+            if (closingRef.current) return;
+            if (reducedRef.current) {
+              onCloseRef.current();
+              return;
+            }
+            closingRef.current = true;
+            const remaining = Math.max(0, targetH - Math.max(0, gesture.dy));
+            const speed = Math.max(gesture.vy, 0.9);
+            const duration =
+              remaining <= 1 ? 0 : Math.max(90, Math.min(220, Math.round(remaining / speed)));
+            Animated.timing(translateY, {
+              toValue: targetH,
+              duration,
+              easing: gesture.vy > 0.55 ? Easing.out(Easing.cubic) : MOTION_EASING,
+              useNativeDriver: true,
+              isInteraction: false,
+            }).start(() => {
+              if (!aliveRef.current || !closingRef.current) return;
+              onCloseRef.current();
+            });
+          } else if (reducedRef.current) {
+            translateY.setValue(0);
+          } else {
+            Animated.spring(translateY, {
+              toValue: 0,
+              stiffness: 320,
+              damping: 30,
+              mass: 1,
+              useNativeDriver: true,
+              isInteraction: false,
+            }).start();
+          }
+        },
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderTerminate: () => {
+          if (!draggingRef.current) return;
+          draggingRef.current = false;
+          if (reducedRef.current) {
+            translateY.setValue(0);
+          } else {
+            Animated.spring(translateY, {
+              toValue: 0,
+              stiffness: 320,
+              damping: 30,
+              mass: 1,
+              useNativeDriver: true,
+              isInteraction: false,
+            }).start();
+          }
+        },
+      }),
+    [translateY],
+  );
+
+  if (!mounted) return null;
+
   return (
-    <Modal transparent animationType="slide" visible={visible} onRequestClose={onClose}>
+    <Modal transparent animationType="none" visible={mounted} onRequestClose={dismiss}>
       <View style={styles.modal}>
-        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onClose} />
-        <SafeAreaView
-          accessibilityViewIsModal
-          onAccessibilityEscape={onClose}
-          edges={['bottom', 'left', 'right']}
-          style={[styles.sheet, {height, backgroundColor: palette.bg}]}
+        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={dismiss}>
+          <Animated.View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, styles.backdrop, {opacity: backdropOpacity}]}
+          />
+        </Pressable>
+        <Animated.View
+          onLayout={handleSheetLayout}
+          style={[styles.sheetContainer, {height, transform: [{translateY}]}]}
         >
-          <View style={[styles.grabber, {backgroundColor: palette.muted}]} />
-          <View style={styles.sheetHeader}>
-            <View style={s.grow}>
-              <Text accessibilityRole="header" style={[styles.sheetTitle, {color: palette.ink}]}>
-                {title}
-              </Text>
-              {!!subtitle && <Text style={[s.muted, {color: palette.secondary}]}>{subtitle}</Text>}
+          <View pointerEvents="none" style={[styles.sheetSkirt, {backgroundColor: palette.bg}]} />
+          <SafeAreaView
+            accessibilityViewIsModal
+            onAccessibilityEscape={dismiss}
+            edges={['bottom', 'left', 'right']}
+            style={[styles.sheet, height !== 'auto' && s.grow, {backgroundColor: palette.bg}]}
+          >
+            <View {...panResponder.panHandlers}>
+              <View style={[styles.grabber, {backgroundColor: palette.muted}]} />
+              <View style={styles.sheetHeader}>
+                <View style={s.grow}>
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.sheetTitle, {color: palette.ink}]}
+                  >
+                    {title}
+                  </Text>
+                  {!!subtitle && (
+                    <Text style={[s.muted, {color: palette.secondary}]}>{subtitle}</Text>
+                  )}
+                </View>
+                {headerExtra}
+                <IconButton icon="xmark" label={t('close')} onPress={dismiss} size={34} />
+              </View>
             </View>
-            {headerExtra}
-            <IconButton icon="xmark" label={t('close')} onPress={onClose} size={34} />
-          </View>
-          {children}
-        </SafeAreaView>
+            {children}
+          </SafeAreaView>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -473,25 +706,147 @@ export function Tabs<Name extends string>({
   label?: (name: Name) => string;
 }) {
   const {palette, dark} = useTheme();
+  const reduced = useReduceMotion();
+  const [layouts, setLayouts] = useState<Partial<Record<Name, {x: number; width: number}>>>({});
+  const capsuleX = useRef(new Animated.Value(0)).current;
+  const capsuleScale = useRef(new Animated.Value(1)).current;
+  const stretch = useRef(new Animated.Value(1)).current;
+  const positionedRef = useRef(false);
+  const prevSelectedRef = useRef<Name>(selected);
+
+  const totalScaleX = useMemo(
+    () => Animated.multiply(capsuleScale, stretch),
+    [capsuleScale, stretch],
+  );
+
+  const activeLayout = layouts[selected];
+  const baseWidth = useMemo(() => {
+    for (const name of names) {
+      const w = layouts[name]?.width;
+      if (typeof w === 'number' && w > 0) return w;
+    }
+    return 0;
+  }, [names, layouts]);
+
+  const hasMeasured = !!activeLayout && activeLayout.width > 0 && baseWidth > 0;
+
+  useEffect(
+    () => () => {
+      capsuleX.stopAnimation();
+      capsuleScale.stopAnimation();
+      stretch.stopAnimation();
+    },
+    [capsuleX, capsuleScale, stretch],
+  );
+
+  useLayoutEffect(() => {
+    const prevSelected = prevSelectedRef.current;
+    prevSelectedRef.current = selected;
+
+    if (!activeLayout || activeLayout.width <= 0 || baseWidth <= 0) {
+      positionedRef.current = false;
+      return;
+    }
+
+    const targetX = activeLayout.x + activeLayout.width / 2 - baseWidth / 2;
+    const targetScale = activeLayout.width / baseWidth;
+
+    if (reduced || !positionedRef.current || prevSelected === selected) {
+      capsuleX.stopAnimation();
+      capsuleScale.stopAnimation();
+      stretch.stopAnimation();
+      capsuleX.setValue(targetX);
+      capsuleScale.setValue(targetScale);
+      stretch.setValue(1);
+      positionedRef.current = true;
+      return;
+    }
+
+    capsuleX.stopAnimation();
+    capsuleScale.stopAnimation();
+    stretch.stopAnimation();
+    Animated.parallel([
+      Animated.timing(capsuleX, {
+        toValue: targetX,
+        duration: 340,
+        easing: MOTION_EASING,
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
+      Animated.timing(capsuleScale, {
+        toValue: targetScale,
+        duration: 340,
+        easing: MOTION_EASING,
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
+      Animated.sequence([
+        Animated.timing(stretch, {
+          toValue: 1.11,
+          duration: 115,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+          isInteraction: false,
+        }),
+        Animated.timing(stretch, {
+          toValue: 1,
+          duration: 225,
+          easing: MOTION_EASING,
+          useNativeDriver: true,
+          isInteraction: false,
+        }),
+      ]),
+    ]).start();
+  }, [activeLayout, baseWidth, selected, reduced, capsuleX, capsuleScale, stretch]);
+
+  const segmentColors = {
+    backgroundColor: dark ? palette.elevated : palette.card,
+    borderColor: palette.hair,
+  };
+
   return (
     <View style={[s.tabs, {backgroundColor: palette.fill}]}>
+      {hasMeasured && (
+        <Animated.View
+          accessible={false}
+          pointerEvents="none"
+          style={[
+            styles.tabCapsule,
+            styles.segment,
+            segmentColors,
+            {
+              width: baseWidth,
+              transform: [{translateX: capsuleX}, {scaleX: totalScaleX}],
+            },
+          ]}
+        />
+      )}
       {names.map((name) => (
         <Pressable
           key={name}
           testID={'tab.' + name}
           accessibilityRole="tab"
           accessibilityState={{selected: name === selected}}
+          onLayout={(event) => {
+            const {x, width} = event.nativeEvent.layout;
+            if (width <= 0) return;
+            setLayouts((prev) => {
+              const existing = prev[name];
+              if (
+                existing &&
+                Math.abs(existing.x - x) <= 0.5 &&
+                Math.abs(existing.width - width) <= 0.5
+              ) {
+                return prev;
+              }
+              return {...prev, [name]: {x, width}};
+            });
+          }}
           onPress={() => {
             haptic('selection');
             select(name);
           }}
-          style={[
-            s.tab,
-            name === selected && [
-              styles.segment,
-              {backgroundColor: dark ? palette.elevated : palette.card, borderColor: palette.hair},
-            ],
-          ]}
+          style={[s.tab, !hasMeasured && name === selected && [styles.segment, segmentColors]]}
         >
           <Text
             style={{color: name === selected ? palette.ink : palette.secondary, fontWeight: '600'}}
@@ -571,8 +926,11 @@ const styles = StyleSheet.create({
     borderRadius: 22,
   },
   buttonDot: {position: 'absolute', right: 1, top: 1, width: 7, height: 7, borderRadius: 4},
-  modal: {flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.38)'},
-  sheet: {maxHeight: '95%', overflow: 'hidden', borderTopLeftRadius: 24, borderTopRightRadius: 24},
+  modal: {flex: 1, justifyContent: 'flex-end'},
+  backdrop: {backgroundColor: 'rgba(0,0,0,0.38)'},
+  sheetContainer: {maxHeight: '95%'},
+  sheetSkirt: {position: 'absolute', left: 0, right: 0, bottom: -80, height: 80},
+  sheet: {overflow: 'hidden', borderTopLeftRadius: 24, borderTopRightRadius: 24},
   grabber: {
     alignSelf: 'center',
     width: 36,
@@ -609,6 +967,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   dot: {width: 7, height: 7, borderRadius: 4},
+  tabCapsule: {
+    position: 'absolute',
+    left: 0,
+    top: 2,
+    bottom: 2,
+    borderRadius: 8,
+  },
   segment: {
     borderWidth: StyleSheet.hairlineWidth,
     shadowColor: '#000000',

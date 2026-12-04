@@ -29,17 +29,23 @@ function slide(position: Animated.Value, toValue: number, done: () => void) {
   });
 }
 
+let cachedReduceMotion: boolean | undefined;
+
 export function useReduceMotion() {
-  const [reduced, setReduced] = useState(true);
+  const [reduced, setReduced] = useState(() => cachedReduceMotion ?? true);
   useEffect(() => {
     let acceptInitial = true;
     const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (value) => {
       acceptInitial = false;
+      cachedReduceMotion = value;
       setReduced(value);
     });
     AccessibilityInfo.isReduceMotionEnabled()
       .then((value) => {
-        if (acceptInitial) setReduced(value);
+        if (typeof value === 'boolean') {
+          cachedReduceMotion = value;
+          if (acceptInitial) setReduced(value);
+        }
       })
       .catch(() => {});
     return () => {

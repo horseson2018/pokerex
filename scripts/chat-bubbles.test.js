@@ -63,7 +63,11 @@ test('chat timestamps follow WeChat grouping (5 min / cross-day) and date format
     {...turn('today-1', ai('First today')), status: 'completed', endedAt: todayLater.getTime()},
     {...turn('today-2', ai('Within 5m')), status: 'completed', endedAt: todayWithin5Min.getTime()},
     {...turn('today-3', ai('After 5m')), status: 'completed', endedAt: todayAfter5Min.getTime()},
-    {...turn('in-flight', user('Still running')), status: 'in_progress', endedAt: todayAfter5Min.getTime() + 600_000},
+    {
+      ...turn('in-flight', user('Still running')),
+      status: 'in_progress',
+      endedAt: todayAfter5Min.getTime() + 600_000,
+    },
     {...turn('invalid', user('Unknown time')), status: 'completed', endedAt: Infinity},
     {...turn('missing', user('No time')), status: 'completed'},
   ];
@@ -102,6 +106,38 @@ test('chat timestamps follow WeChat grouping (5 min / cross-day) and date format
   } finally {
     if (screen) await act(async () => screen.unmount());
     syncLanguage('system');
+  }
+});
+
+test('the active search hit outlines its turn', async () => {
+  const palette = theme.lightPalette;
+  jest.spyOn(theme, 'useTheme').mockReturnValue({palette, dark: false});
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(
+        timeline({
+          turns: [turn('earlier', user('u', 'alpha')), turn('match', ai('m', 'beta token'))],
+          focusTurn: 'match',
+          query: 'token',
+          activeAnchor: 'm',
+        }),
+      );
+    });
+    const hits = hostWithID(screen, 'chat.search.hit');
+    expect(hits).toHaveLength(1);
+    expect(StyleSheet.flatten(hits[0].props.style)).toMatchObject({
+      borderColor: palette.ink,
+      borderWidth: StyleSheet.hairlineWidth,
+    });
+    const underlined = screen.root.findAll(
+      (node) =>
+        node.type === 'Text' &&
+        StyleSheet.flatten(node.props.style)?.textDecorationLine === 'underline',
+    );
+    expect(underlined.map((node) => node.props.children)).toEqual(['token']);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
   }
 });
 

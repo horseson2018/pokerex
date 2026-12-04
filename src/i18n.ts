@@ -476,6 +476,12 @@ const zh = {
   shareUnavailable: '当前界面暂不支持分享',
   failedOneStep: '1 项失败',
   turnEndedAt: '结束于 {time}',
+  searchChat: '搜索当前对话',
+  closeSearch: '关闭搜索',
+  previousMatch: '上一处',
+  nextMatch: '下一处',
+  noChatMatches: '无匹配',
+  chatMatchPosition: '{current}/{total}',
 } as const;
 
 const en = {
@@ -952,6 +958,12 @@ const en = {
   shareUnavailable: 'Sharing is not available right now.',
   failedOneStep: '1 failed',
   turnEndedAt: 'Ended {time}',
+  searchChat: 'Search this chat',
+  closeSearch: 'Close search',
+  previousMatch: 'Previous match',
+  nextMatch: 'Next match',
+  noChatMatches: 'No matches',
+  chatMatchPosition: '{current}/{total}',
 } satisfies Record<keyof typeof zh, string>;
 
 export const dictionaries = {zh, en};

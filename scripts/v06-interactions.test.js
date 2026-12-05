@@ -4,7 +4,7 @@ import {AccessibilityInfo, Alert, Modal, Text, TextInput, ScrollView} from 'reac
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {ContextMenuHost, contextMenu} from '../src/ContextMenu';
 import Native from '../specs/NativeFerry';
-import {DetailPage} from '../src/Detail';
+import {DetailPage, NoticePage} from '../src/Detail';
 import {Panes} from '../src/Pages';
 import {Row} from '../src/ui';
 import {phone} from '../src/store';
@@ -56,6 +56,39 @@ const press = async (node) =>
   });
 const texts = (screen) => screen.root.findAllByType(Text).map((n) => n.props.children);
 beforeEach(() => syncLanguage('zh'));
+
+test('a completion notification skips other Macs and opens its original pane once', async () => {
+  const macs = ['notice-other', 'notice-owner'];
+  const devices = jest.spyOn(phone, 'devices').mockReturnValue(macs.map((id) => ({id})));
+  const rpc = jest
+    .spyOn(phone, 'rpc')
+    .mockImplementation(async (mac) =>
+      mac === macs[0]
+        ? {}
+        : {disposition: 'completed', session: 's', block: 'b', run: 'r', thread: 't'},
+    );
+  for (const mac of macs) phone.connections.set(mac, {ready: true, lease: mac});
+  const nav = jest.fn();
+  let screen;
+  try {
+    await act(async () => {
+      screen = create(<NoticePage mac="" event="completed-event" nav={nav} />);
+    });
+    expect(rpc.mock.calls).toEqual(
+      macs.map((mac) => [mac, 'openEvent', {event: 'completed-event'}]),
+    );
+    expect(nav).toHaveBeenCalledTimes(1);
+    expect(nav).toHaveBeenCalledWith(
+      {page: 'detail', loc: {mac: macs[1], session: 's', block: 'b', run: 'r', thread: 't'}},
+      true,
+    );
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+    for (const mac of macs) phone.connections.delete(mac);
+    rpc.mockRestore();
+    devices.mockRestore();
+  }
+});
 
 async function detailMenu(screen) {
   expect(byID(screen, 'chat.search')).toBeUndefined();

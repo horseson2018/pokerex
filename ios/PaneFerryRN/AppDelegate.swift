@@ -24,6 +24,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
   ) {
     FerryInbox.pushToken = token.map { String(format: "%02x", $0) }.joined()
   }
+  func application(
+    _ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    NSLog("PaneFerry APNs registration failed: %@", error.localizedDescription)
+  }
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void

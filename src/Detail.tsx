@@ -2035,6 +2035,7 @@ export function NoticePage({mac, event, nav}: {mac: string; event: string; nav: 
   const [owner, setOwner] = useState(mac),
     [n, setN] = useState<Notice>(),
     [error, setError] = useState('');
+  const opened = useRef(false);
   const leases = phone
     .devices()
     .map((d) => [
@@ -2057,7 +2058,7 @@ export function NoticePage({mac, event, nav}: {mac: string; event: string; nav: 
         try {
           const result = await phone.rpc<Notice>(id, 'openEvent', {event});
           if (!live) return;
-          if (result.disposition !== 'expired') {
+          if (result.disposition && result.disposition !== 'expired') {
             setOwner(id);
             setN(result);
             setError('');
@@ -2081,6 +2082,25 @@ export function NoticePage({mac, event, nav}: {mac: string; event: string; nav: 
       clearInterval(timer);
     };
   }, [mac, event, endpoints]);
+  useEffect(() => {
+    if (
+      opened.current ||
+      n?.disposition !== 'completed' ||
+      !n.session ||
+      !n.block ||
+      !n.run ||
+      !n.thread
+    )
+      return;
+    opened.current = true;
+    nav(
+      {
+        page: 'detail',
+        loc: {mac: owner, session: n.session, block: n.block, run: n.run, thread: n.thread},
+      },
+      true,
+    );
+  }, [n, nav, owner]);
   const loc =
     n?.session && n.block
       ? {
@@ -2107,6 +2127,8 @@ export function NoticePage({mac, event, nav}: {mac: string; event: string; nav: 
             ? translateText('originalRequestHandled') +
               ' · ' +
               (n.decision ? decideLabel(n.decision) : translateText('ended'))
+            : n?.disposition === 'completed'
+            ? translateText('openingCompletedConversation')
             : n
             ? translateText('noticeExpired')
             : translateText('verifyingNotice'))}

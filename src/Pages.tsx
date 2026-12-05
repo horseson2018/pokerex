@@ -1074,10 +1074,20 @@ export function Sessions({mac, nav}: {mac: string; nav: Nav}) {
         },
         {
           id: 'watch',
-          label: w.watching ? t('unwatch') : t('watch'),
+          label: w.watching ? t('unwatch') : t(phone.push ? 'watchSession' : 'watch'),
           icon: w.watching ? 'bell.slash' : 'bell',
           onPress: () => watch(w).catch((e) => phone.report(e)),
         },
+        ...(w.watching && phone.push && !phone.hasPushToken
+          ? [
+              {
+                id: 'enableNotifications',
+                label: t('enableNotifications'),
+                icon: 'bell.badge',
+                onPress: () => Native.enablePush().catch((e) => phone.report(e)),
+              },
+            ]
+          : []),
         ...triageActions(mac, w, undefined, anchor),
         {
           id: 'delete',

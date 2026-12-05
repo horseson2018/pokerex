@@ -2,6 +2,7 @@ import React
 import ReactAppDependencyProvider
 import React_RCTAppDelegate
 import UIKit
+import UserNotifications
 
 class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate {
   var window: UIWindow?
@@ -17,9 +18,9 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     }
 
     FerryInbox.link = connectionOptions.urlContexts.first?.url
-    FerryInbox.event =
-      connectionOptions.notificationResponse?.notification.request.content.userInfo["event"]
-      as? String
+    if let event = connectionOptions.notificationResponse?.notification.request.content.userInfo["event"] as? String {
+      FerryInbox.event = event
+    }
     dependencyProvider = RCTAppDependencyProvider()
     reactNativeFactory = RCTReactNativeFactory(delegate: self)
     window = UIWindow(windowScene: windowScene)
@@ -39,6 +40,18 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
       connectionOptions: connectionOptions
     )
 
+  }
+
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    guard FerryInbox.supportsPush, FerryInbox.pushToken == nil else { return }
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral:
+        DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+      default:
+        break
+      }
+    }
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

@@ -62,6 +62,12 @@ Open `ios/PaneFerryRN.xcworkspace` in Xcode, select your Development Team and co
 
 > Note: Existing pairings and Keychain credentials are keyed to bundle identifier `app.paneferry.rn`.
 
+### Optional iPhone push notifications
+
+Enable Push Notifications for `app.paneferry.rn` in an Apple Developer Program team. Build the iOS target with `PF_PUSH_ENABLED=YES` and that team's provisioning profile. Use `PF_APNS_ENV=development` for a development profile or set it to `production` for a distribution profile.
+
+Set `apns` in the companion relay config with `teamID`, `keyID`, `keyFile` (the path to the APNs signing key), `topic` (`app.paneferry.rn`), and `production` (a boolean matching the profile). Enable the relay on the Mac, then follow the session on iPhone and grant notification permission. A successful turn from a Codex session managed by Pokerex will then send a lock-screen alert that opens its pane.
+
 ---
 
 ## Verification

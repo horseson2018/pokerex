@@ -191,15 +191,18 @@ class PhoneStore {
   push = false;
   private token = '';
   private registered = new Map<string, string>();
+  get hasPushToken() {
+    return !!this.token;
+  }
   async system() {
     const state = parse<{push: boolean; token: string; event: string; url: string}>(
       await Native.systemState(),
     );
-    if (this.push !== state.push) {
+    if (this.push !== state.push || this.token !== state.token) {
       this.push = state.push;
+      this.token = state.token;
       this.changed();
     }
-    this.token = state.token;
     return state;
   }
   active = true;
@@ -829,9 +832,10 @@ class PhoneStore {
       if (JSON.stringify(this.catalog(mac)) !== JSON.stringify(cat))
         await this.set(key(mac, 'catalog'), cat);
       c.ready = true;
-      if (this.token && this.registered.get(mac) !== this.token) {
-        await this.rpc(mac, 'registerPush', {token: this.token}, c);
-        this.registered.set(mac, this.token);
+      const token = this.token;
+      if (token && this.registered.get(mac) !== token) {
+        await this.rpc(mac, 'registerPush', {token}, c);
+        this.registered.set(mac, token);
       }
       this.status.set(
         mac,

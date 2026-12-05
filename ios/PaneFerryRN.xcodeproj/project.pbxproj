@@ -325,6 +325,8 @@
 				);
 				PF_APNS_ENV = development;
 				PF_PUSH_ENABLED = NO;
+				PF_PUSH_ENTITLEMENTS = "$(PF_PUSH_ENTITLEMENTS_$(PF_PUSH_ENABLED))";
+				PF_PUSH_ENTITLEMENTS_YES = PaneFerryRN/Push.entitlements;
 				PRODUCT_BUNDLE_IDENTIFIER = app.paneferry.rn;
 				PRODUCT_NAME = PaneFerryRN;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -357,6 +359,8 @@
 				);
 				PF_APNS_ENV = development;
 				PF_PUSH_ENABLED = NO;
+				PF_PUSH_ENTITLEMENTS = "$(PF_PUSH_ENTITLEMENTS_$(PF_PUSH_ENABLED))";
+				PF_PUSH_ENTITLEMENTS_YES = PaneFerryRN/Push.entitlements;
 				PRODUCT_BUNDLE_IDENTIFIER = app.paneferry.rn;
 				PRODUCT_NAME = PaneFerryRN;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

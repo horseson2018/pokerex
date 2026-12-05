@@ -4,7 +4,7 @@ import {Animated} from 'react-native';
 import {contextMenu} from '../src/ContextMenu';
 import {Sessions, Panes} from '../src/Pages';
 import {Row, SymbolIcon} from '../src/ui';
-import {AgentLogo, PaneIcon} from '../src/AgentLogo';
+import {AgentLogo, PaneIcon, PaneIconStack} from '../src/AgentLogo';
 import {phone} from '../src/store';
 import {key} from '../src/types';
 import {t} from '../src/i18n';
@@ -93,7 +93,8 @@ test('a detail opened inline has the expanded sessions screen immediately undern
     await press('session.pane.a.three');
     expect(stack()).toEqual(['home', 'list', 'detail']);
     expect(title()).toBe('three');
-    const titleIcon = () => screen.root.findAllByType(PaneIcon).at(0);
+    const titleIcon = () =>
+      screen.root.findAllByType(PaneIcon).find(({props}) => props.size === 18);
     expect(titleIcon().findByType(AgentLogo).props.agent).toBe('agy');
     const updateIcon = (icon) =>
       act(async () => {
@@ -185,6 +186,12 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
       button(id).props.onPress();
     });
   const rows = () => screen.root.findAllByType(Row).map((row) => row.props.title);
+  const row = (id) => screen.root.findAllByType(Row).find((item) => item.props.id === id);
+  const tabIconPanes = () =>
+    row('session.tab.a.x')
+      .findByType(PaneIconStack)
+      .findAllByType(PaneIcon)
+      .map(({props}) => props.pane.id);
   try {
     expect(rows()).toEqual(['A', 'B', 'Empty']);
     const sessionRow = screen.root.findAllByType(Row).find((row) => row.props.id === 'session.a');
@@ -200,6 +207,7 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     expect(button('session.tab.a.x').props.accessibilityValue.text).toBe(
       t('paneCount', {count: 2}),
     );
+    expect(tabIconPanes()).toEqual(['one', 'three']);
     expect(button('session.tab.a.y')).toBeDefined();
     expect(button('session.tab.b.x')).toBeUndefined();
     await press('session.tabs.b');
@@ -215,8 +223,7 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     await press('session.tab.a.x');
     expect(nav).not.toHaveBeenCalled();
     expect(rows()).toEqual(['A', '同名标签', 'one', 'three', '同名标签', 'B', '同名标签', 'Empty']);
-    const icon = (id) =>
-      screen.root.findAllByType(Row).find((row) => row.props.id === id).props.icon;
+    const icon = (id) => row(id).props.icon;
     expect(icon('session.pane.a.three').props.agent).toBe('agy');
     expect(button('session.pane.a.three').props.accessibilityValue.text).toBe('Antigravity');
     expect(icon('session.tab.a.y').props.agent).toBe('claude');
@@ -255,7 +262,20 @@ test('single panes open directly and multi-pane tabs disclose their panes in pla
     expect(button('session.pane.a.three')).toBeDefined();
     await press('session.tab.a.x');
     expect(button('session.pane.a.three')).toBeUndefined();
+    await act(async () => {
+      await phone.set(catalogKey, {
+        sessions: [
+          {...sessions[0], blocks: [...sessions[0].blocks, pane('five', 'x'), pane('six', 'x')]},
+        ],
+        projects: [],
+      });
+    });
+    expect(tabIconPanes()).toEqual(['one', 'three', 'five']);
+    expect(button('session.tab.a.x').props.accessibilityValue.text).toBe(
+      t('paneCount', {count: 4}),
+    );
     await press('session.tab.a.x');
+    expect(button('session.pane.a.six')).toBeDefined();
     const remaining = {...pane('three', 'x'), stamp: 'new-stamp', run: 'run', thread: 'thread'};
     await act(async () => {
       await phone.set(catalogKey, {

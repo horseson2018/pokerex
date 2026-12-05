@@ -31,7 +31,7 @@ import {
   type ContextMenuItem,
 } from './ContextMenu';
 import {useReduceMotion, type SlideFrom} from './NavStack';
-import {agentLabel, antigravityLabel, paneRowIcon} from './AgentLogo';
+import {agentLabel, antigravityLabel, PaneIconStack, paneRowIcon} from './AgentLogo';
 import {awaitingApproval, panesByTab, relativeTime, isPaneRunning} from './pulse';
 import Native from '../specs/NativeFerry';
 import {phone, usePhone} from './store';
@@ -826,7 +826,7 @@ function SessionTab({
       <Row
         grouped
         id={'session.tab.' + session + '.' + first.window}
-        icon={multiple ? 'macwindow' : paneRowIcon(first)}
+        icon={multiple ? <PaneIconStack panes={panes} /> : paneRowIcon(first)}
         title={tabName}
         accessibilityValue={t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length})}
         expanded={multiple ? expanded : undefined}

@@ -28,6 +28,7 @@ export interface AgentActions {
 }
 export interface Pane {
   agent?: string;
+  icon?: string;
   manual?: boolean;
   ptyWritable?: boolean;
   association?: 'none' | 'process' | 'chosen' | 'screen';

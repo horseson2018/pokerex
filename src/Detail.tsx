@@ -1513,7 +1513,7 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
                     grouped
                     title={p.name}
                     accessibilityValue={agentLabel(p.agent)}
-                    icon={paneRowIcon(p.agent)}
+                    icon={paneRowIcon(p)}
                     trailing={
                       p.id === pane.id ? (
                         <SymbolIcon name="checkmark" size={13} color={palette.ink} />

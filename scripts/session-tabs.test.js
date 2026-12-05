@@ -3,7 +3,8 @@ import {act, create} from 'react-test-renderer';
 import {Animated} from 'react-native';
 import {contextMenu} from '../src/ContextMenu';
 import {Sessions, Panes} from '../src/Pages';
-import {Row} from '../src/ui';
+import {Row, SymbolIcon} from '../src/ui';
+import {AgentLogo, PaneIcon} from '../src/AgentLogo';
 import {phone} from '../src/store';
 import {key} from '../src/types';
 import {t} from '../src/i18n';
@@ -92,6 +93,23 @@ test('a detail opened inline has the expanded sessions screen immediately undern
     await press('session.pane.a.three');
     expect(stack()).toEqual(['home', 'list', 'detail']);
     expect(title()).toBe('three');
+    const titleIcon = () => screen.root.findAllByType(PaneIcon).at(0);
+    expect(titleIcon().findByType(AgentLogo).props.agent).toBe('agy');
+    const updateIcon = (icon) =>
+      act(async () => {
+        const [session, ...rest] = sessions;
+        const blocks = session.blocks.map((p) =>
+          p.id === 'three' ? {...p, agent: undefined, icon} : p,
+        );
+        await phone.set(key(mac, 'catalog'), {
+          sessions: [{...session, blocks}, ...rest],
+          projects: [],
+        });
+      });
+    await updateIcon('editor');
+    expect(titleIcon().findByType(SymbolIcon).props.name).toBe('pencil');
+    await updateIcon('terminal');
+    expect(titleIcon().findByType(SymbolIcon).props.name).toBe('terminal');
     expect(screen.root.findAllByProps({testID: 'pane.switcher'})).toHaveLength(0);
     const top = () => screen.root.findByType(NavStack).props.stack.at(-1);
     const block = () => top().route.loc.block;

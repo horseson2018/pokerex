@@ -15,7 +15,7 @@ import {useReduceMotion} from './NavStack';
 import {awaitingApproval, isPaneRunning} from './pulse';
 import {darkPalette, haptic, useTheme} from './theme';
 import {phone} from './store';
-import {AgentLogo, logoForAgent} from './AgentLogo';
+import {PaneIcon} from './AgentLogo';
 
 type Frame = {x: number; width: number};
 
@@ -276,7 +276,7 @@ export function PaneChips({
       )}
       {choices.map(({id, label, panes}) => {
         const active = selected === id;
-        const agent = panes.length === 1 ? logoForAgent(panes[0].agent) : undefined;
+        const pane = panes.length === 1 ? panes[0] : undefined;
         const pending = panes.some(awaitingApproval);
         const status = pending
           ? t('awaitingApproval')
@@ -344,7 +344,7 @@ export function PaneChips({
                   style={[styles.dot, {backgroundColor: pending ? palette.warn : palette.live}]}
                 />
               )}
-              {agent && <AgentLogo agent={agent} size={16} />}
+              {pane && <PaneIcon pane={pane} size={16} color={fg} />}
               <Text
                 numberOfLines={1}
                 style={[styles.label, {color: fg, fontWeight: active ? '600' : '500'}]}

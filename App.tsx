@@ -19,6 +19,7 @@ import {ContextMenuHost} from './src/ContextMenu';
 import {NavStack, useReduceMotion, type SlideFrom} from './src/NavStack';
 import {useTheme} from './src/theme';
 import {AppLockScreen, PrivacyShield, useAppLockLifecycle} from './src/AppLock';
+import {PaneIcon} from './src/AgentLogo';
 
 type Entry = {key: string; route: Route; slideFrom?: SlideFrom};
 const home: Entry = {key: 'home', route: {page: 'home'}};
@@ -26,7 +27,7 @@ const entryKey = (entry: Entry) => entry.key;
 const entrySlide = (entry: Entry) => entry.slideFrom;
 const AnimatedSafeArea = Animated.createAnimatedComponent(SafeAreaView);
 
-function routeTitle(route: Route) {
+function routeTitle(route: Route, paneName?: string) {
   switch (route.page) {
     case 'home':
       return 'Pokerex';
@@ -39,7 +40,7 @@ function routeTitle(route: Route) {
     case 'panes':
       return phone.session(route.mac, route.session)?.name || t('paneClosed');
     case 'detail':
-      return phone.pane(route.loc)?.name || t('paneClosed');
+      return paneName || t('paneClosed');
     case 'notice':
       return t('sessionAlert');
   }
@@ -76,6 +77,8 @@ function Header({
     if (active) reportSurface(darkSurface ? entry.key : null);
   }, [active, darkSurface, entry.key, reportSurface]);
   const {route} = entry;
+  const pane = route.page === 'detail' ? phone.pane(route.loc) : undefined;
+  const titleInk = darkSurface ? palette.terminalInk : palette.ink;
   return (
     <>
       <Animated.View
@@ -93,13 +96,14 @@ function Header({
             darkSurface={darkSurface}
           />
         )}
+        {pane && <PaneIcon pane={pane} size={18} color={titleInk} />}
         <Text
           testID="nav.title"
           accessibilityRole="header"
           numberOfLines={1}
-          style={[s.section, s.grow, {color: darkSurface ? palette.terminalInk : palette.ink}]}
+          style={[s.section, s.grow, {color: titleInk}]}
         >
-          {routeTitle(route)}
+          {routeTitle(route, pane?.name)}
         </Text>
         <View style={s.row}>
           {right}

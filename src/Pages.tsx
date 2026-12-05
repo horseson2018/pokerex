@@ -826,7 +826,7 @@ function SessionTab({
       <Row
         grouped
         id={'session.tab.' + session + '.' + first.window}
-        icon={multiple ? 'macwindow' : paneRowIcon(first.agent)}
+        icon={multiple ? 'macwindow' : paneRowIcon(first)}
         title={tabName}
         accessibilityValue={t(panes.length === 1 ? 'onePane' : 'paneCount', {count: panes.length})}
         expanded={multiple ? expanded : undefined}
@@ -840,7 +840,7 @@ function SessionTab({
               grouped
               key={p.id}
               id={'session.pane.' + session + '.' + p.id}
-              icon={paneRowIcon(p.agent)}
+              icon={paneRowIcon(p)}
               title={p.name}
               accessibilityValue={agentLabel(p.agent)}
               action={() => selectPane(p)}
@@ -1668,7 +1668,7 @@ export function Panes({
               {tabPanes.map((p) => (
                 <Row
                   grouped
-                  icon={paneRowIcon(p.agent)}
+                  icon={paneRowIcon(p)}
                   accessibilityValue={agentLabel(p.agent) || t('terminal')}
                   badge={awaitingApproval(p) ? t('awaitingApproval') : undefined}
                   dot={online && !awaitingApproval(p) && isPaneRunning(p)}

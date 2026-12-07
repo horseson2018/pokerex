@@ -14,6 +14,7 @@ export interface Spec extends TurboModule {
   pickFiles(maxCount: number): Promise<string>;
   systemState(): Promise<string>;
   enablePush(): Promise<boolean>;
+  dismissLaunchCover(): void;
   transition(ticket: string, phase: string, reduced: boolean): void;
   haptic(style: string): void;
   load(): Promise<string>;

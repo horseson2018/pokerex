@@ -14,6 +14,7 @@ const zh = {
   addSession: '＋ 新建',
   panes: '窗格',
   safeModeMessage: '前两次启动未完成，本次已安全返回首页。你可以从这里重新打开会话。',
+  skipLaunchAnimation: '跳过开场动画',
   gotIt: '知道了',
   ok: '好',
   copyFullText: '复制全文',
@@ -587,6 +588,7 @@ const en = {
   panes: 'Panes',
   safeModeMessage:
     'The last two launches did not finish. Pokerex opened Home, where you can reopen your session.',
+  skipLaunchAnimation: 'Skip launch animation',
   gotIt: 'Got It',
   ok: 'OK',
   copyFullText: 'Copy Full Text',

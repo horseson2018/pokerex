@@ -378,6 +378,9 @@ typealias PFCallback = (String?, String?) -> Void
       }
     }
   }
+  @objc func dismissLaunchCover() {
+    DispatchQueue.main.async { FerryLaunchCover.dismiss() }
+  }
   private let meter = FerryTransitionMeter()
   @objc func transition(_ ticket: String, phase: String, reduced: Bool) {
     DispatchQueue.main.async { self.meter.record(ticket, phase, reduced) }

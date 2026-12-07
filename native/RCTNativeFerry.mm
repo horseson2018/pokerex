@@ -56,6 +56,7 @@ static void (^completion(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock r
 - (void)enablePush:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
   [_core enablePush:completion(resolve,reject,YES)];
 }
+- (void)dismissLaunchCover { [_core dismissLaunchCover]; }
 - (void)transition:(NSString *)ticket phase:(NSString *)phase reduced:(BOOL)reduced {
   [_core transition:ticket phase:phase reduced:reduced];
 }

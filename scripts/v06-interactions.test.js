@@ -1,6 +1,15 @@
 import React from 'react';
 import {act, create} from 'react-test-renderer';
-import {AccessibilityInfo, Alert, Modal, Text, TextInput, ScrollView} from 'react-native';
+import {
+  AccessibilityInfo,
+  Alert,
+  Animated,
+  Image,
+  Modal,
+  Text,
+  TextInput,
+  ScrollView,
+} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {ContextMenuHost, contextMenu} from '../src/ContextMenu';
 import Native from '../specs/NativeFerry';
@@ -12,6 +21,7 @@ import {key, targetID, targetOf} from '../src/types';
 import {Timeline} from '../src/Conversation';
 import {LocalBubble, ThinkingIndicator} from '../src/SendFeedback';
 import {syncLanguage, t} from '../src/i18n';
+import {LaunchAnimation} from '../src/LaunchAnimation';
 
 jest.mock('../specs/FerryGridNativeComponent', () => 'FerryGrid');
 jest.mock('../specs/NativeFerry', () => ({
@@ -56,6 +66,53 @@ const press = async (node) =>
   });
 const texts = (screen) => screen.root.findAllByType(Text).map((n) => n.props.children);
 beforeEach(() => syncLanguage('zh'));
+
+test.each([
+  [true, false, 180],
+  [false, true, 300],
+])(
+  'launch uses only its exit for reduced motion %s and restored detail %s',
+  async (reduced, restoreDetail, duration) => {
+    jest.useFakeTimers();
+    const timing = jest
+      .spyOn(Animated, 'timing')
+      .mockReturnValue({start: jest.fn(), stop: jest.fn()});
+    const spring = jest.spyOn(Animated, 'spring');
+    let screen;
+    try {
+      await act(async () => {
+        screen = create(
+          <LaunchAnimation
+            exit={new Animated.Value(0)}
+            reduced={reduced}
+            restoreDetail={restoreDetail}
+            onFinish={jest.fn()}
+          />,
+        );
+      });
+      await act(async () => {
+        screen.root.findAll((node) => node.props.testID === 'launch.skip')[0].props.onLayout();
+        screen.root
+          .findAllByType(Image)
+          .find((node) => node.props.onLoadEnd)
+          .props.onLoadEnd();
+      });
+      expect(timing).not.toHaveBeenCalled();
+      await act(async () => jest.advanceTimersByTime(120));
+      expect(timing).toHaveBeenCalledTimes(1);
+      expect(timing).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({duration, useNativeDriver: true}),
+      );
+      expect(spring).not.toHaveBeenCalled();
+    } finally {
+      if (screen) await act(async () => screen.unmount());
+      timing.mockRestore();
+      spring.mockRestore();
+      jest.useRealTimers();
+    }
+  },
+);
 
 test('a completion notification skips other Macs and opens its original pane once', async () => {
   const macs = ['notice-other', 'notice-owner'];

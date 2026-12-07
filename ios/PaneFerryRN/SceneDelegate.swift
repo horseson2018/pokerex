@@ -4,6 +4,15 @@ import React_RCTAppDelegate
 import UIKit
 import UserNotifications
 
+enum FerryLaunchCover {
+  static weak var view: UIView?
+
+  static func dismiss() {
+    view?.removeFromSuperview()
+    view = nil
+  }
+}
+
 class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate {
   var window: UIWindow?
   var reactNativeFactory: RCTReactNativeFactory?
@@ -24,6 +33,7 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     dependencyProvider = RCTAppDependencyProvider()
     reactNativeFactory = RCTReactNativeFactory(delegate: self)
     window = UIWindow(windowScene: windowScene)
+    window?.backgroundColor = .systemBackground
 
     #if DEBUG
       let devMenuConfiguration = RCTDevMenuConfiguration(
@@ -39,7 +49,20 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
       in: window,
       connectionOptions: connectionOptions
     )
+    installLaunchCover()
+  }
 
+  private func installLaunchCover() {
+    guard let window,
+      Bundle.main.url(forResource: "LaunchScreen", withExtension: "storyboardc") != nil,
+      let cover = UIStoryboard(name: "LaunchScreen", bundle: nil).instantiateInitialViewController()?.view
+    else { return }
+    cover.frame = window.bounds
+    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    cover.isUserInteractionEnabled = false
+    cover.accessibilityElementsHidden = true
+    window.addSubview(cover)
+    FerryLaunchCover.view = cover
   }
 
   func sceneDidBecomeActive(_ scene: UIScene) {

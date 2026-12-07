@@ -20,6 +20,8 @@ import {NavStack, useReduceMotion, type SlideFrom} from './src/NavStack';
 import {useTheme} from './src/theme';
 import {AppLockScreen, PrivacyShield, useAppLockLifecycle} from './src/AppLock';
 import {PaneIcon} from './src/AgentLogo';
+import {LaunchAnimation} from './src/LaunchAnimation';
+import Native from './specs/NativeFerry';
 
 type Entry = {key: string; route: Route; slideFrom?: SlideFrom};
 const home: Entry = {key: 'home', route: {page: 'home'}};
@@ -208,9 +210,39 @@ function Root() {
   const [restored, setRestored] = useState(false),
     [showSafeMode, setShowSafeMode] = useState(false),
     [diagnostics, setDiagnostics] = useState(false);
+  const [launchFinished, setLaunchFinished] = useState(false);
+  const [launchProgress] = useState(() => new Animated.Value(0));
+  const finishLaunch = useCallback(() => setLaunchFinished(true), []);
+  const homeEntrance = useMemo(() => {
+    const enter = (delay: number, distance: number) => {
+      const inputRange = [reduced ? 0 : delay, 1];
+      return {
+        opacity: launchProgress.interpolate({
+          inputRange,
+          outputRange: [0, 1],
+          extrapolate: 'clamp',
+        }),
+        transform: [
+          {
+            translateY: launchProgress.interpolate({
+              inputRange,
+              outputRange: [reduced ? 0 : distance, 0],
+              extrapolate: 'clamp',
+            }),
+          },
+        ],
+      };
+    };
+    return {header: enter(0.08, 10), body: enter(0.36, 20)};
+  }, [launchProgress, reduced]);
   const shield = useAppLockLifecycle();
   const locked = phone.locked;
   const initialized = phone.initialized;
+  const showLaunch = !launchFinished && !locked;
+  useEffect(() => {
+    if (!showLaunch) Native.dismissLaunchCover?.();
+    if (locked) finishLaunch();
+  }, [showLaunch, locked, finishLaunch]);
   const inboxReady = useRef(false);
   useEffect(() => {
     if (!initialized) return;
@@ -389,6 +421,17 @@ function Root() {
       );
     if (entry.route.page === 'panes')
       return <Panes {...entry.route} nav={navigate} header={(right) => header({right})} />;
+    if (entry.route.page === 'home') {
+      const entering = showLaunch && isTop;
+      return (
+        <>
+          <Animated.View style={entering && homeEntrance.header}>{header()}</Animated.View>
+          <Animated.View style={[s.grow, entering && homeEntrance.body]}>
+            {page(entry.route, navigate)}
+          </Animated.View>
+        </>
+      );
+    }
     return (
       <>
         {header()}
@@ -397,34 +440,44 @@ function Root() {
     );
   }
   return (
-    <AnimatedSafeArea style={[s.page, {backgroundColor: surfaceColor}]}>
-      <StatusBar
-        animated={!reduced}
-        barStyle={dark || terminalSurface ? 'light-content' : 'dark-content'}
-      />
-      {diagnostics && <Diagnostics close={() => setDiagnostics(false)} />}
-      <ContextMenuHost />
-      <KeyboardAvoidingView
-        behavior="padding"
-        style={s.grow}
-        accessibilityElementsHidden={locked}
-        importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'}
-      >
-        {initialized && restored ? (
-          <NavStack
-            stack={stack}
-            renderItem={renderItem}
-            keyExtractor={entryKey}
-            onPop={back}
-            replaceFrom={entrySlide}
-          />
-        ) : (
-          renderItem(top, stack.length - 1, true)
-        )}
-      </KeyboardAvoidingView>
-      {locked && <AppLockScreen />}
-      {shield && !locked && <PrivacyShield />}
-    </AnimatedSafeArea>
+    <View style={s.grow}>
+      <AnimatedSafeArea style={[s.page, {backgroundColor: surfaceColor}]}>
+        <StatusBar
+          animated={!reduced}
+          barStyle={dark || terminalSurface ? 'light-content' : 'dark-content'}
+        />
+        {diagnostics && <Diagnostics close={() => setDiagnostics(false)} />}
+        <ContextMenuHost />
+        <KeyboardAvoidingView
+          behavior="padding"
+          style={s.grow}
+          accessibilityElementsHidden={locked || showLaunch}
+          importantForAccessibility={locked || showLaunch ? 'no-hide-descendants' : 'auto'}
+        >
+          {initialized && restored ? (
+            <NavStack
+              stack={stack}
+              renderItem={renderItem}
+              keyExtractor={entryKey}
+              onPop={back}
+              replaceFrom={entrySlide}
+            />
+          ) : (
+            renderItem(top, stack.length - 1, true)
+          )}
+        </KeyboardAvoidingView>
+        {locked && <AppLockScreen />}
+        {shield && !locked && <PrivacyShield />}
+      </AnimatedSafeArea>
+      {showLaunch && (
+        <LaunchAnimation
+          exit={launchProgress}
+          reduced={reduced}
+          restoreDetail={restored && top.key === 'restored-detail'}
+          onFinish={finishLaunch}
+        />
+      )}
+    </View>
   );
 }
 export default function App() {

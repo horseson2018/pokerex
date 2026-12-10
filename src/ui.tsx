@@ -13,7 +13,6 @@ import {
   Pressable,
   processColor,
   StyleSheet,
-  Text,
   TextInput,
   UIManager,
   View,
@@ -24,10 +23,11 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from 'react-native';
+import {Text} from './text';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import FerrySymbol from '../specs/FerrySymbolNativeComponent';
 import {useReduceMotion} from './NavStack';
-import {darkPalette, haptic, lightPalette, useTheme, type Palette} from './theme';
+import {darkPalette, haptic, lightPalette, monoFont, useTheme, type Palette} from './theme';
 
 const MOTION_EASING = Easing.bezier(0.32, 0.72, 0, 1);
 
@@ -101,6 +101,7 @@ export const s = StyleSheet.create({
     paddingVertical: 10,
     minHeight: 44,
     borderRadius: 12,
+    fontFamily: Platform.OS === 'android' ? 'Inter' : undefined,
     fontSize: 16,
     color: adaptive('ink'),
     backgroundColor: adaptive('fill'),
@@ -114,7 +115,7 @@ export const s = StyleSheet.create({
     paddingHorizontal: 4,
     borderRadius: 8,
   },
-  mono: {fontFamily: 'Menlo', fontSize: 13, color: adaptive('ink')},
+  mono: {fontFamily: monoFont, fontSize: 13, color: adaptive('ink')},
   badge: {color: adaptive('secondary'), fontWeight: '600', fontSize: 13},
   error: {color: adaptive('danger'), fontSize: 14},
   center: {flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 12},
@@ -128,6 +129,63 @@ function hasSymbols() {
   }
 }
 const symbolsAvailable = hasSymbols();
+// The Android build renders the same symbol names from the platform font instead of SF Symbols.
+const androidSymbols: Record<string, string> = {
+  'antenna.radiowaves.left.and.right': '\ue8bf',
+  'arrow.clockwise': '\ue863',
+  'arrow.down': '\ue5db',
+  'arrow.up': '\ue5d8',
+  at: '\ue0e6',
+  'bolt.fill': '\ue3e7',
+  checkmark: '\ue5ca',
+  'checkmark.circle.fill': '\ue86c',
+  'chevron.down': '\ue5cf',
+  'chevron.left': '\ue5cb',
+  'chevron.right': '\ue5cc',
+  'chevron.up': '\ue5ce',
+  doc: '\ue873',
+  'doc.on.doc': '\ue14d',
+  ellipsis: '\ue5d3',
+  'exclamationmark.triangle.fill': '\ue002',
+  keyboard: '\ue312',
+  'laptopcomputer.and.iphone': '\ue1b1',
+  laptopcomputer: '\ue31e',
+  'line.3.horizontal.decrease': '\ue152',
+  link: '\ue157',
+  'lock.fill': '\ue897',
+  magnifyingglass: '\ue8b6',
+  pencil: '\ue3c9',
+  photo: '\ue3f4',
+  plus: '\ue145',
+  'qrcode.viewfinder': '\uf206',
+  safari: '\ue80b',
+  'square.and.arrow.up': '\ue80d',
+  'stop.fill': '\ue047',
+  'text.append': '\uea20',
+  xmark: '\ue5cd',
+  'xmark.circle.fill': '\ue5c9',
+  'bubble.left.and.bubble.right': '\ue0bf',
+  terminal: '\ueb8e',
+  'arrowshape.turn.up.left': '\ue15e',
+  bell: '\ue7f4',
+  'bell.badge': '\ue7f7',
+  'bell.slash': '\ue7f6',
+  'checkmark.circle': '\ue92d',
+  'chevron.left.forwardslash.chevron.right': '\ue86f',
+  clock: '\ue192',
+  desktopcomputer: '\ue30c',
+  'doc.text': '\uef42',
+  folder: '\ue2c7',
+  moon: '\ue51c',
+  pin: '\uf10d',
+  'pin.slash': '\uf10d',
+  'square.grid.2x2': '\ue9b0',
+  sunrise: '\ue81a',
+  'text.cursor': '\ue262',
+  trash: '\ue872',
+  'wrench.and.screwdriver': '\uf10b',
+  'xmark.circle': '\ue5c9',
+};
 
 export function SymbolIcon({
   name,
@@ -142,6 +200,27 @@ export function SymbolIcon({
 }) {
   const {palette} = useTheme();
   const style = {width: size, height: size};
+  if (Platform.OS === 'android') {
+    return (
+      <Text
+        accessible={false}
+        style={[
+          style,
+          {
+            color: color ?? palette.ink,
+            fontFamily: 'MaterialIcons',
+            fontSize: size,
+            lineHeight: size,
+            textAlign: 'center',
+            textAlignVertical: 'center',
+            includeFontPadding: false,
+          },
+        ]}
+      >
+        {androidSymbols[name] ?? ''}
+      </Text>
+    );
+  }
   if (!symbolsAvailable) return <View accessible={false} style={style} />;
   const value = color && !/^rgba\(/i.test(color.trim()) ? processColor(color) : undefined;
   const tint =
@@ -632,9 +711,9 @@ export function Row({
             : warn && !grouped
             ? palette.warnBg
             : palette.card,
-          transform: pressed && long ? [{scale: 0.988}] : undefined,
           opacity: disabled ? 0.5 : undefined,
         },
+        ...(pressed && long ? [{transform: [{scale: 0.988}]}] : []),
       ]}
     >
       {!!icon && (
@@ -847,6 +926,9 @@ export function Tabs<Name extends string>({
           style={[s.tab, !hasMeasured && name === selected && [styles.segment, segmentColors]]}
         >
           <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.82}
             style={{color: name === selected ? palette.ink : palette.secondary, fontWeight: '600'}}
           >
             {label(name)}

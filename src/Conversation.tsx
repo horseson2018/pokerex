@@ -6,12 +6,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
   type GestureResponderEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import {Text} from './text';
 import Native from '../specs/NativeFerry';
 import type {RowBox} from './reading';
 import {useChatPosition} from './useChatPosition';
@@ -28,7 +28,7 @@ import {
 import {MediaThumb} from './ImageViewer';
 import {useReduceMotion} from './NavStack';
 import type {LocalMessage} from './outbox';
-import {useTheme} from './theme';
+import {monoFont, useTheme} from './theme';
 import {Button, Field, IconButton, SymbolIcon, s} from './ui';
 
 import {phone} from './store';
@@ -172,7 +172,7 @@ const Markdown = memo(function MarkdownBody({
                     style={{
                       fontWeight: r.bold ? '700' : undefined,
                       fontStyle: r.italic ? 'italic' : undefined,
-                      fontFamily: r.code ? 'Menlo' : undefined,
+                      fontFamily: r.code ? monoFont : undefined,
                       color: r.link ? palette.ink : undefined,
                       textDecorationLine: r.link ? 'underline' : undefined,
                     }}
@@ -1241,8 +1241,8 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     gap: 6,
   },
-  language: {fontFamily: 'Menlo', fontSize: 12},
-  mono: {fontFamily: 'Menlo', fontSize: 13, lineHeight: 19},
+  language: {fontFamily: monoFont, fontSize: 12},
+  mono: {fontFamily: monoFont, fontSize: 13, lineHeight: 19},
   heading: {fontWeight: '700', marginTop: 5},
   tool: {borderRadius: 14, maxWidth: '100%', overflow: 'hidden'},
   closedTool: {alignSelf: 'flex-start', borderRadius: 15},

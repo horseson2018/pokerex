@@ -1,11 +1,12 @@
 import {t, useI18n} from './i18n';
 import React, {useEffect, useRef, useState} from 'react';
-import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Pressable, StyleSheet, TextInput, View} from 'react-native';
+import {Text} from './text';
 import Native from '../specs/NativeFerry';
 import {ImageTray, type AttachmentUpdate} from './ImageTray';
 import type {PendingAttachment, WidthMode} from './types';
 import {phone} from './store';
-import {haptic, useTheme} from './theme';
+import {haptic, monoFont, useTheme} from './theme';
 import {SymbolIcon} from './ui';
 
 export const FONT_SCALES = [0.7, 0.85, 1, 1.15, 1.3, 1.45, 1.6] as const;
@@ -617,7 +618,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 12,
   },
-  scaleLabel: {fontFamily: 'Menlo', fontSize: 11, fontWeight: '600'},
+  scaleLabel: {fontFamily: monoFont, fontSize: 11, fontWeight: '600'},
   scalePercent: {fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums']},
   tabs: {
     flexDirection: 'row',
@@ -662,7 +663,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
-  legend: {fontFamily: 'Menlo', fontSize: 13},
+  legend: {fontFamily: monoFont, fontSize: 13},
   editor: {flexDirection: 'row', alignItems: 'flex-end', gap: 4, padding: 4, borderRadius: 21},
   attach: {width: 34, height: 36, alignItems: 'center', justifyContent: 'center'},
   historyBtns: {flexDirection: 'row', alignItems: 'center', height: 36},
@@ -670,7 +671,7 @@ const styles = StyleSheet.create({
   send: {width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center'},
   input: {
     flex: 1,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont,
     fontSize: 15,
     minHeight: 36,
     maxHeight: 96,

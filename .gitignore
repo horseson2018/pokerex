@@ -11,3 +11,10 @@ ios/.xcode.env.local
 qa/
 evidence/
 RN_DEV_READY.json
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/.cxx/
+android/local.properties
+android/.kotlin/

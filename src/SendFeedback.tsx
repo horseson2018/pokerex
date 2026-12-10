@@ -1,6 +1,7 @@
 import {localizeError, t, useI18n} from './i18n';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Animated, Easing, Image, StyleSheet, Text, View} from 'react-native';
+import {Animated, Easing, Image, StyleSheet, View} from 'react-native';
+import {Text} from './text';
 import {UserBubble, UserBubbleContent, type BubblePosition} from './ChatBubble';
 import type {LocalMessage} from './outbox';
 import {useMessageMenu} from './MessageMenu';

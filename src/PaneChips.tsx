@@ -6,10 +6,10 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
   type GestureResponderEvent,
 } from 'react-native';
+import {Text} from './text';
 import type {Pane} from './types';
 import {useReduceMotion} from './NavStack';
 import {awaitingApproval, isPaneRunning} from './pulse';

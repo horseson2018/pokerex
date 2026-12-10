@@ -1,6 +1,7 @@
 import {t, useI18n} from './i18n';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, Modal, StyleSheet, Text, View, type AppStateStatus} from 'react-native';
+import {AppState, Modal, StyleSheet, View, type AppStateStatus} from 'react-native';
+import {Text} from './text';
 import Native, {type Spec} from '../specs/NativeFerry';
 import {
   biometryIcon,

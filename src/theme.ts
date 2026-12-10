@@ -1,4 +1,4 @@
-import {TurboModuleRegistry, useColorScheme} from 'react-native';
+import {Platform, TurboModuleRegistry, useColorScheme} from 'react-native';
 import type {Spec} from '../specs/NativeFerry';
 
 type BubblePalette = {
@@ -41,6 +41,8 @@ export interface Palette {
   chatAssistantBubble: BubblePalette;
   chatCode: {backgroundColor: string; borderColor: string};
 }
+
+export const monoFont = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
 export const lightPalette: Palette = {
   dark: false,

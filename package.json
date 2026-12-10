@@ -4,9 +4,12 @@
   "private": true,
   "scripts": {
     "ios": "react-native run-ios",
+    "android": "react-native run-android",
+    "build:android": "cd android && ./gradlew assembleRelease",
     "lint": "eslint App.tsx src specs",
     "start": "react-native start",
     "typecheck": "tsc --noEmit",
+    "format": "prettier --write App.tsx src specs",
     "format:check": "prettier --check App.tsx src specs",
     "check:source": "npm run typecheck && npm run lint -- --max-warnings 0 && npm run format:check",
     "check:history": "node --test scripts/check-history.mjs",

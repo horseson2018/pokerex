@@ -5,14 +5,15 @@ import {
   Animated,
   Easing,
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
   type GestureResponderEvent,
 } from 'react-native';
+import {Text} from './text';
 import Native from '../specs/NativeFerry';
 import FerryGrid from '../specs/FerryGridNativeComponent';
 import {phone, usePhone} from './store';
@@ -1925,7 +1926,20 @@ function PaneDetail({loc, pane, nav, header, focused}: DetailProps & {pane: Pane
           </SwapChrome>
         </Animated.View>
         {canSwitch && (
-          <SwapChrome style={styles.floatingSwitch} pointerEvents="box-none">
+          <SwapChrome
+            style={[
+              styles.floatingSwitch,
+              Platform.OS === 'android' && {
+                top: 0,
+                height: 48,
+                justifyContent: 'center',
+                backgroundColor: mode === '会话' ? palette.chatCanvas : palette.terminalBg,
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: palette.hair,
+              },
+            ]}
+            pointerEvents="box-none"
+          >
             <DetailSwitch
               chat={mode === '会话'}
               darkSurface={darkSurface}
@@ -2015,7 +2029,14 @@ const styles = StyleSheet.create({
   quoteCopy: {flex: 1, minWidth: 0, gap: 1},
   quoteLabel: {fontSize: 11, fontWeight: '600'},
   quotePreview: {fontSize: 13, lineHeight: 18},
-  draft: {fontSize: 16, minHeight: 36, maxHeight: 120, paddingHorizontal: 6, paddingVertical: 5},
+  draft: {
+    fontFamily: Platform.OS === 'android' ? 'Inter' : undefined,
+    fontSize: 16,
+    minHeight: 36,
+    maxHeight: 120,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+  },
   actions: {flexDirection: 'row', alignItems: 'center', gap: 5},
   count: {
     borderRadius: 8,

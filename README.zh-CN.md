@@ -23,3 +23,11 @@
    ```
 
    使用 Xcode 打开 `ios/PaneFerryRN.xcworkspace`，选择签名 Team 与你的 iPhone 编译安装即可。
+
+## 验证
+
+```bash
+npm test              # TypeScript、ESLint（零警告）、Prettier、历史、发件箱、逻辑与 Jest 回归
+npm run check:logic   # 仅纯逻辑 node:test，最快
+npm run format        # 自动修复 App.tsx、src、specs 的格式
+```

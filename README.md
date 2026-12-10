@@ -75,4 +75,5 @@ Set `apns` in the companion relay config with `teamID`, `keyID`, `keyFile` (the 
 ```bash
 npm test                    # TypeScript, ESLint (0 warnings), Prettier, history, outbox, logic & Jest suites
 npm run check:logic         # Pure-logic node:test suites only (fast)
+npm run format              # Apply Prettier formatting
 ```

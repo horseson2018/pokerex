@@ -1146,7 +1146,7 @@ const en = {
   appLockOff: 'Off',
   appLockOn: 'On',
   lockAfter: 'Lock After Leaving',
-  lockImmediately: 'Immediately',
+  lockImmediately: 'Now',
   lockAfterOneMinute: '1 min',
   lockAfterFiveMinutes: '5 min',
   lockAfterFifteenMinutes: '15 min',

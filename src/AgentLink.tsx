@@ -1,6 +1,7 @@
 import {formatLocale, localizeError, t, useI18n} from './i18n';
 import React, {useEffect, useState} from 'react';
-import {ScrollView, Text} from 'react-native';
+import {ScrollView} from 'react-native';
+import {Text} from './text';
 import {phone} from './store';
 import {type Location, type Pane, targetOf} from './types';
 import type {Nav} from './Pages';

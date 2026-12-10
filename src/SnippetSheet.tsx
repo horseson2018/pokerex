@@ -1,10 +1,11 @@
 import {localizeError, t, useI18n, type MessageKey} from './i18n';
 import React, {useMemo, useRef, useState} from 'react';
-import {Alert, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Alert, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from './text';
 import Native from '../specs/NativeFerry';
 import {anchorFromEvent, contextMenu} from './ContextMenu';
 import {phone, usePhone} from './store';
-import {haptic, useTheme} from './theme';
+import {haptic, monoFont, useTheme} from './theme';
 import {
   addSnippet,
   filterSnippets,
@@ -383,6 +384,6 @@ const styles = StyleSheet.create({
   add: {width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center'},
   addLabel: {fontSize: 18, fontWeight: '600'},
   group: {gap: 6},
-  code: {fontFamily: 'Menlo', minHeight: 88, maxHeight: 180, textAlignVertical: 'top'},
+  code: {fontFamily: monoFont, minHeight: 88, maxHeight: 180, textAlignVertical: 'top'},
   editorActions: {flexDirection: 'row', justifyContent: 'flex-end', gap: 8},
 });

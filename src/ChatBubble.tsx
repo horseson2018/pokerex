@@ -4,10 +4,10 @@ import {
   Easing,
   Pressable,
   StyleSheet,
-  Text,
   View,
   type GestureResponderEvent,
 } from 'react-native';
+import {Text} from './text';
 import {useI18n} from './i18n';
 import {parseQuotedMessage} from './quote';
 import {useTheme} from './theme';
@@ -238,6 +238,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     shadowColor: '#000000',
     shadowRadius: 8,
+    elevation: 2,
   },
   user: {
     alignSelf: 'flex-end',

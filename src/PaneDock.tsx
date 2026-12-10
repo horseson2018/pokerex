@@ -1,6 +1,7 @@
 import {localizeError, t, useI18n} from './i18n';
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Linking, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Alert, Linking, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from './text';
 import Native from '../specs/NativeFerry';
 import {phone} from './store';
 import {haptic, useTheme} from './theme';

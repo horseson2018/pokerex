@@ -3,12 +3,13 @@ import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import {
   Animated,
   AppState,
+  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   StatusBar,
-  Text,
   View,
 } from 'react-native';
+import {Text} from './src/text';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {phone, usePhone} from './src/store';
 import type {Location} from './src/types';
@@ -335,6 +336,21 @@ function Root() {
         : current,
     );
   }, []);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (diagnostics) {
+        setDiagnostics(false);
+        return true;
+      }
+      if (stack.length > 1) {
+        back();
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [back, diagnostics, stack.length]);
   useEffect(() => {
     phone.initialize().catch((e) => phone.report(e));
     let reading = false;

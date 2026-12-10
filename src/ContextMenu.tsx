@@ -8,10 +8,10 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
   type GestureResponderEvent,
 } from 'react-native';
+import {Text} from './text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useI18n} from './i18n';
 import {useReduceMotion} from './NavStack';

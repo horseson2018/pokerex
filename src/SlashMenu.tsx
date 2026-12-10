@@ -1,7 +1,8 @@
 import {localizeMessage, t, useI18n, type MessageKey} from './i18n';
 import React from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {useTheme} from './theme';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from './text';
+import {monoFont, useTheme} from './theme';
 import type {QueuedDraft, SlashCommand} from './types';
 import {Button, IconButton, InsetGroup, s} from './ui';
 
@@ -150,7 +151,7 @@ const styles = StyleSheet.create({
   scroll: {maxHeight: 155, flexGrow: 0, borderRadius: 16},
   command: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12},
   commandText: {flex: 1, minHeight: 44, justifyContent: 'center', gap: 2, paddingVertical: 5},
-  name: {fontFamily: 'Menlo', fontSize: 14, fontWeight: '700'},
+  name: {fontFamily: monoFont, fontSize: 14, fontWeight: '700'},
   description: {fontSize: 13, lineHeight: 17},
   queue: {paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, gap: 5},
 });

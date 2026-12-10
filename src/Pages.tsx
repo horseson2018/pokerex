@@ -20,10 +20,10 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
   type GestureResponderEvent,
 } from 'react-native';
+import {Text} from './text';
 import {
   anchorFromEvent,
   contextMenu,
@@ -45,7 +45,7 @@ import {
   type TriageMeta,
   type RoutePreference,
 } from './types';
-import {haptic, useTheme} from './theme';
+import {haptic, monoFont, useTheme} from './theme';
 import {
   Button,
   err,
@@ -385,7 +385,7 @@ const styles = StyleSheet.create({
   pairCard: {alignItems: 'center', gap: 12, padding: 24, borderRadius: 20},
   pairTitle: {textAlign: 'center', fontSize: 20, fontWeight: '600'},
   pairAction: {alignSelf: 'stretch', marginTop: 6},
-  code: {fontFamily: 'Menlo', fontSize: 34, fontWeight: '600', textAlign: 'center'},
+  code: {fontFamily: monoFont, fontSize: 34, fontWeight: '600', textAlign: 'center'},
   toolbar: {flexDirection: 'row', alignItems: 'center', gap: 6},
   status: {flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1},
   dot: {width: 7, height: 7, borderRadius: 4},

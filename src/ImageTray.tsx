@@ -1,6 +1,7 @@
 import {localizeError, t, useI18n} from './i18n';
 import React, {memo} from 'react';
-import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Image, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from './text';
 import {useTheme} from './theme';
 import type {PendingAttachment} from './types';
 import {err, SymbolIcon} from './ui';

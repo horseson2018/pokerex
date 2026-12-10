@@ -1,6 +1,7 @@
 import {t, useI18n} from './i18n';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Animated, Easing, Pressable, StyleSheet, Text, type LayoutChangeEvent} from 'react-native';
+import {Animated, Easing, Pressable, StyleSheet, type LayoutChangeEvent} from 'react-native';
+import {Text} from './text';
 import {useReduceMotion} from './NavStack';
 import {haptic, useTheme} from './theme';
 import {SymbolIcon} from './ui';
@@ -165,6 +166,7 @@ const styles = StyleSheet.create({
     shadowOffset: {width: 0, height: 3},
     shadowOpacity: 0.2,
     shadowRadius: 8,
+    elevation: 2,
   },
   capsule: {
     position: 'absolute',
@@ -186,6 +188,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.13,
     shadowOffset: {height: 1, width: 0},
     shadowRadius: 2,
+    elevation: 1,
   },
   label: {fontSize: 13, fontWeight: '600'},
 });

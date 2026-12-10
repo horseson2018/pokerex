@@ -9,10 +9,10 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
 } from 'react-native';
+import {Text} from './text';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import Native from '../specs/NativeFerry';
 import {localizeError, t, useI18n} from './i18n';

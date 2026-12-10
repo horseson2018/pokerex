@@ -4,6 +4,7 @@ import {
   AppState,
   Easing,
   Image,
+  Platform,
   PlatformColor,
   Pressable,
   StyleSheet,
@@ -18,8 +19,8 @@ const claw = require('../assets/pokerex-logo-parts/claw.png');
 const phone = require('../assets/pokerex-logo-parts/phone.png');
 const size = 104;
 const markScale = size / 76;
-const ink = PlatformColor('label');
-const background = PlatformColor('systemBackground');
+const ink = Platform.OS === 'ios' ? PlatformColor('label') : '#000000';
+const background = Platform.OS === 'ios' ? PlatformColor('systemBackground') : '#FFFFFF';
 
 // Coordinates are relative to the 76 pt mark. Each ray grows about its root.
 const rays = [

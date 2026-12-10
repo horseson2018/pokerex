@@ -128,6 +128,42 @@ function hasSymbols() {
   }
 }
 const symbolsAvailable = hasSymbols();
+// The Android build renders the same symbol names from the platform font instead of SF Symbols.
+const androidSymbols: Record<string, string> = {
+  'antenna.radiowaves.left.and.right': '◉',
+  'arrow.clockwise': '↻',
+  'arrow.down': '↓',
+  'arrow.up': '↑',
+  at: '@',
+  'bolt.fill': 'ϟ',
+  checkmark: '✓',
+  'checkmark.circle.fill': '✔',
+  'chevron.down': '⌄',
+  'chevron.left': '‹',
+  'chevron.right': '›',
+  'chevron.up': '⌃',
+  doc: '▤',
+  'doc.on.doc': '⧉',
+  ellipsis: '⋯',
+  'exclamationmark.triangle.fill': '△',
+  keyboard: '⌨',
+  'laptopcomputer.and.iphone': '▤▯',
+  laptopcomputer: '▤',
+  'line.3.horizontal.decrease': '≡',
+  link: '∞',
+  'lock.fill': '⚿',
+  magnifyingglass: '⌕',
+  pencil: '✎',
+  photo: '▣',
+  plus: '+',
+  'qrcode.viewfinder': '▦',
+  safari: '◎',
+  'square.and.arrow.up': '⇧',
+  'stop.fill': '■',
+  'text.append': '✎',
+  xmark: '✕',
+  'xmark.circle.fill': '⊗',
+};
 
 export function SymbolIcon({
   name,
@@ -142,6 +178,25 @@ export function SymbolIcon({
 }) {
   const {palette} = useTheme();
   const style = {width: size, height: size};
+  if (Platform.OS === 'android') {
+    return (
+      <Text
+        accessible={false}
+        style={[
+          style,
+          {
+            color: color ?? palette.ink,
+            fontSize: size,
+            lineHeight: size,
+            textAlign: 'center',
+            fontWeight: weight === 'bold' ? '700' : undefined,
+          },
+        ]}
+      >
+        {androidSymbols[name] ?? ''}
+      </Text>
+    );
+  }
   if (!symbolsAvailable) return <View accessible={false} style={style} />;
   const value = color && !/^rgba\(/i.test(color.trim()) ? processColor(color) : undefined;
   const tint =
@@ -632,9 +687,9 @@ export function Row({
             : warn && !grouped
             ? palette.warnBg
             : palette.card,
-          transform: pressed && long ? [{scale: 0.988}] : undefined,
           opacity: disabled ? 0.5 : undefined,
         },
+        ...(pressed && long ? [{transform: [{scale: 0.988}]}] : []),
       ]}
     >
       {!!icon && (

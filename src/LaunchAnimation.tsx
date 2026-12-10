@@ -152,8 +152,8 @@ export function LaunchAnimation({
         pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
-          { backgroundColor: background, opacity },
-          moves && { transform: [{ translateY: rising(44) }] },
+          {backgroundColor: background, opacity},
+          moves && {transform: [{translateY: rising(44)}]},
         ]}
       />
       <Animated.View
